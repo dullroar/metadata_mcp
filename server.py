@@ -15,9 +15,11 @@ from mcp_tools.boundary import (
     BoundaryError, MAX_DOCUMENT_BYTES, MetadataMCP, PathInput, check_selection,
     local_path, response_within_limit, run_command,
 )
+from mcp_tools.documents import DOCUMENT_KEYS, read_document
+from mcp_tools.workflows import ScanDepth, audit, compare, export_csv, field_status, scan
 from mcp_tools.native import (
     DEFAULT_FIELDS, FieldName, PreviewToken, SetOperation, Text, WriteField,
-    copy_plan, gps_plan, patch_plan, patch_values, read_fields, strip_plan, write_derivative,
+    copy_plan, gps_plan, patch_plan, patch_values, read_fields, read_catalog_fields, strip_plan, write_derivative,
 )
 
 mcp = MetadataMCP(
@@ -40,10 +42,6 @@ _CONTAINER_DOCUMENTS = {
 }
 DocumentReader = Literal["markdown", "html"]
 DocumentField = Literal["title", "creator", "date", "language", "description", "copyright", "keywords"]
-_DOCUMENT_KEYS = {
-    "title": ("title",), "creator": ("author",), "date": ("date",), "language": ("lang",),
-    "description": ("description",), "copyright": ("copyright", "rights"), "keywords": ("keywords",),
-}
 DocumentFields = Annotated[list[DocumentField], Field(min_length=1, max_length=7)]
 MetadataFields = Annotated[list[FieldName], Field(min_length=1, max_length=8)]
 WriteFields = Annotated[list[WriteField], Field(min_length=1, max_length=4)]
@@ -65,82 +63,6 @@ def _run_readonly_command(arguments: list[str]) -> tuple[int | None, str, str, s
     except BoundaryError as exc:
         return None, "", "", str(exc)
     return code, stdout, stderr, None
-
-
-def _pandoc_inline_text(inlines: list[dict]) -> str:
-    """Render common Pandoc inline nodes to compact plain text for metadata values."""
-    output: list[str] = []
-    for inline in inlines:
-        node_type = inline.get("t")
-        contents = inline.get("c")
-        if node_type == "Str":
-            output.append(str(contents))
-        elif node_type == "Space":
-            output.append(" ")
-        elif node_type in {"SoftBreak", "LineBreak"}:
-            output.append("\n")
-        elif node_type in {"Code", "Math", "RawInline"} and isinstance(contents, list) and len(contents) > 1:
-            output.append(str(contents[1]))
-        elif node_type in {"Emph", "Strong", "Strikeout", "SmallCaps", "Underline", "Span"}:
-            nested = contents[-1] if isinstance(contents, list) else contents
-            if isinstance(nested, list):
-                output.append(_pandoc_inline_text(nested))
-        elif node_type in {"Link", "Image"} and isinstance(contents, list):
-            nested = contents[-2] if len(contents) > 1 else []
-            if isinstance(nested, list):
-                output.append(_pandoc_inline_text(nested))
-        elif node_type in {"Cite", "Quoted"} and isinstance(contents, list):
-            nested = contents[-1] if contents else []
-            if isinstance(nested, list):
-                output.append(_pandoc_inline_text(nested))
-    return "".join(output).strip()
-
-
-def _pandoc_blocks_text(blocks: list[dict]) -> str:
-    """Render common Pandoc block nodes to compact plain text for metadata values."""
-    output: list[str] = []
-    for block in blocks:
-        node_type = block.get("t")
-        contents = block.get("c")
-        text = ""
-        if node_type in {"Plain", "Para"} and isinstance(contents, list):
-            text = _pandoc_inline_text(contents)
-        elif node_type == "Header" and isinstance(contents, list) and len(contents) > 2:
-            text = _pandoc_inline_text(contents[2])
-        elif node_type == "CodeBlock" and isinstance(contents, list) and len(contents) > 1:
-            text = str(contents[1])
-        elif node_type == "BlockQuote" and isinstance(contents, list):
-            text = _pandoc_blocks_text(contents)
-        if text:
-            output.append(text)
-    return "\n".join(output)
-
-
-def _normalize_pandoc_meta(value: dict) -> tuple[bool, Any]:
-    """Convert compact Pandoc metadata values; decline nested maps by default."""
-    node_type = value.get("t")
-    contents = value.get("c")
-    if node_type == "MetaString":
-        return True, str(contents)
-    if node_type == "MetaBool":
-        return True, bool(contents)
-    if node_type == "MetaInlines" and isinstance(contents, list):
-        return True, _pandoc_inline_text(contents)
-    if node_type == "MetaBlocks" and isinstance(contents, list):
-        return True, _pandoc_blocks_text(contents)
-    if node_type == "MetaList" and isinstance(contents, list):
-        normalized: list[Any] = []
-        for item in contents:
-            if not isinstance(item, dict):
-                return False, None
-            supported, rendered = _normalize_pandoc_meta(item)
-            if not supported:
-                return False, None
-            normalized.append(rendered)
-        return True, normalized
-    # MetaMap can be arbitrarily deep (notably Jupyter metadata), so it belongs
-    # behind include_full_metadata rather than in the default agent context.
-    return False, None
 
 
 def _utc_timestamp(timestamp: float) -> str:
@@ -423,7 +345,7 @@ def read_document_attributes(
 ) -> dict[str, Any]:
     """Read selected semantic attributes from a Markdown or HTML document."""
     try:
-        selected = fields if fields is not None else list(_DOCUMENT_KEYS)
+        selected = fields if fields is not None else list(DOCUMENT_KEYS)
         check_selection(selected, 7)
         _, document = local_path(path, max_bytes=MAX_DOCUMENT_BYTES)
         extension = document.suffix.lower()
@@ -437,35 +359,8 @@ def read_document_attributes(
             raise BoundaryError("unsupported_format", "The extension has no verified document reader.")
         if source_format is not None and source_format != reader:
             raise BoundaryError("invalid_argument", "The reader must match the document extension.")
-        code, stdout, _ = run_command(["pandoc", "--sandbox", "--from", reader, "--to", "json", "--", str(document)])
-        if code:
-            raise BoundaryError("native_failure", "Pandoc could not read the document.")
-        try:
-            metadata = json.loads(stdout)["meta"]
-            if not isinstance(metadata, dict):
-                raise ValueError
-            attributes = {}
-            omitted = []
-            for field in selected:
-                values = []
-                for key in _DOCUMENT_KEYS[field]:
-                    if key not in metadata:
-                        continue
-                    supported, value = _normalize_pandoc_meta(metadata[key])
-                    if supported:
-                        if len(json.dumps(value, ensure_ascii=False).encode()) > 1024:
-                            raise BoundaryError("limit_exceeded", "A document field exceeds the size limit.")
-                        values.append(value)
-                    else:
-                        omitted.append(key)
-                if values:
-                    attributes[field] = values[0] if len(values) == 1 else values
-        except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
-            raise BoundaryError("native_failure", "Pandoc returned invalid metadata.") from exc
-        return response_within_limit({
-            "status": "ok", "backend": "pandoc", "source_format": reader,
-            "attributes": attributes, "omitted_attributes": omitted,
-        })
+        result = read_document(document, reader, selected, run_command)
+        return response_within_limit(result)
     except BoundaryError as exc:
         return exc.result()
 
@@ -478,6 +373,75 @@ def read_metadata(path: PathInput, fields: MetadataFields | None = None) -> dict
         check_selection(selected, 8)
         _, source = local_path(path)
         return response_within_limit(read_fields(source, selected))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+def _metadata_selection(fields):
+    selected = fields if fields is not None else list(DEFAULT_FIELDS)
+    check_selection(selected, 8)
+    return selected
+
+
+@mcp.tool(structured_output=True)
+def find_missing_metadata(directory: PathInput, depth: ScanDepth = 0) -> dict[str, Any]:
+    """Find files with no non-empty copyright notice across checked sources."""
+    try:
+        report, _ = scan(directory, depth, ["copyright"], read_catalog_fields)
+        summaries = {}
+        files = []
+        for row in report["files"]:
+            details = field_status(row, "copyright")
+            status = details["status"]
+            summaries.setdefault(status, []).append(row["path"])
+            files.append({
+                **{key: value for key, value in row.items() if key not in {"fields", "attributes", "omitted_attributes"}},
+                **details,
+                "present": details.get("observed_status", status) in {"present", "conflicting"},
+            })
+        return response_within_limit({**report, "files": files, "paths_by_status": summaries})
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def audit_metadata(
+    directory: PathInput, depth: ScanDepth = 0, fields: MetadataFields | None = None,
+) -> dict[str, Any]:
+    """Report selected metadata coverage by file and format."""
+    try:
+        selected = _metadata_selection(fields)
+        report, _ = scan(directory, depth, selected, read_catalog_fields)
+        return response_within_limit(audit(report, selected))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def compare_metadata(
+    left: PathInput, right: PathInput, fields: MetadataFields | None = None,
+) -> dict[str, Any]:
+    """Compare selected canonical values and their native sources."""
+    try:
+        selected = _metadata_selection(fields)
+        _, left_path = local_path(left)
+        _, right_path = local_path(right)
+        return response_within_limit(compare(
+            read_catalog_fields(left_path, selected), read_catalog_fields(right_path, selected), selected,
+        ))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def export_metadata_csv(
+    directory: PathInput, destination: PathInput, depth: ScanDepth = 0,
+    fields: MetadataFields | None = None, preview: bool = True, expected_preview: PreviewToken | None = None,
+) -> dict[str, Any]:
+    """Preview or publish a UTF-8 metadata review CSV."""
+    try:
+        return export_csv(directory, depth, _metadata_selection(fields), destination, preview, expected_preview,
+                          read_catalog_fields)
     except BoundaryError as exc:
         return exc.result()
 

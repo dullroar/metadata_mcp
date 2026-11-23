@@ -26,4 +26,23 @@ Each workflow needs a successful real backend case and at least one applicable f
 
 ## Resume notes
 
-Pending.
+- The core catalog runs through MCP stdio. The copyright scan checks
+  EXIF, IPTC, XMP language alternatives, HTML metadata, Markdown front
+  matter, ID3, APEv2, and Vorbis comments. Conflicts count as present.
+  Unreadable files, unknown formats, and incomplete coverage have separate
+  results.
+- The stdio checks cover discovery, rejection, the folder rights audit,
+  comparison, stale export previews, formula-safe CSV output, and native
+  read-back. They check source preservation, PNG pixels, image and video
+  dimensions, audio duration, the PDF page count, and untouched text bytes.
+- The unchanged step gate passed. Docker ran 22 unit tests and the
+  MCP stdio checks. Context and whitespace validation also passed.
+- DOCX native coverage remains incomplete in the test image because it
+  lacks Archive::Zip. Text writes cover a unique copyright scalar or meta
+  tag in the tested Markdown or HTML layout. Other text fields and
+  layouts return an explicit error.
+- For migration, replace raw reads with canonical field selections. Use
+  `read_document_attributes` for Pandoc semantics and `read_metadata`
+  for native fields. Use `find_missing_metadata` or `audit_metadata`
+  for a folder. Replace an in-place write with a preview and apply to
+  a new destination. The preview token binds the request and source state.
