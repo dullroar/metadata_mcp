@@ -141,7 +141,7 @@ def audit(report, fields):
             status = details["status"]
             counts[field][status] += 1
             totals[field][status] += 1
-            if details.get("observed_status", status) in {"present", "conflicting"}:
+            if details.get("observed_status", status) in {"present", "conflicting", "consistent", "ambiguous"}:
                 counts[field]["with_values"] += 1
                 totals[field]["with_values"] += 1
     return {**report, "counts": totals, "by_format": formats}

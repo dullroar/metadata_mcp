@@ -10,6 +10,7 @@ import struct
 import sys
 import zlib
 from datetime import timedelta
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -150,8 +151,12 @@ async def main():
                 )
 
                 await check_core_workflows(root, session)
+                await check_copy_and_manifest(root, session)
+                await check_privacy_and_gps(root, session)
+                await check_inconsistency_and_dates(root, session)
+                await check_document_inventory(root, session)
 
-    print("MCP stdio checks passed for discovery, rejection, the core workflows and native read-back.")
+    print("MCP stdio checks passed for discovery, rejection, core and expanded workflows, and native read-back.")
 
 
 async def check_core_workflows(root, session):
@@ -314,6 +319,202 @@ async def check_core_workflows(root, session):
         new_scalar = updated[len(data.split(b"Old notice")[0]):-len(data.split(b"Old notice")[1])]
         assert new_scalar and updated.replace(new_scalar, b"Old notice", 1) == data
         assert (root / name).read_bytes() == data
+
+
+def edit_fixture(path, *tags):
+    subprocess.run(["exiftool", "-overwrite_original", *tags, str(path)], check=True, capture_output=True)
+
+
+def native_tags(path, *tags):
+    result = subprocess.run(["exiftool", "-j", "-G1", "-s", "-n", *tags, str(path)],
+                            check=True, capture_output=True)
+    return json.loads(result.stdout)[0]
+
+
+async def check_copy_and_manifest(root, session):
+    donor = root / "donor.jpg"
+    source = root / "copy-source.webp"
+    shutil.copyfile(root / "sample.jpg", donor)
+    shutil.copyfile(Path(__file__).with_name("fixtures") / "image.webp", source)
+    edit_fixture(donor, "-XMP-dc:Title=Fixture title", "-IFD0:Copyright=Fixture notice")
+    original = source.read_bytes()
+    request = {
+        "donor": donor.name, "source": source.name, "destination": "copied.webp",
+        "fields": ["title", "copyright"],
+    }
+    preview = await call(session, "copy_metadata", **request)
+    assert preview["status"] == "preview" and not (root / "copied.webp").exists(), preview
+    assert preview == await call(session, "copy_metadata", **request)
+    edit_fixture(donor, "-IFD0:Model=Fixture model")
+    stale = await call(session, "copy_metadata", **request, preview=False, expected_preview=preview["preview_token"])
+    assert stale["code"] == "conflict" and not (root / "copied.webp").exists(), stale
+    await apply_preview(session, "copy_metadata", **request)
+    output = root / "copied.webp"
+    tags = native_tags(output, "-XMP-dc:Title", "-XMP-dc:Rights", "-ImageWidth")
+    assert tags["XMP-dc:Title"] == "Fixture title" and tags["XMP-dc:Rights"] == "Fixture notice", tags
+    assert tags["RIFF:ImageWidth"] == 16 and source.read_bytes() == original, tags
+    assert (await call(session, "copy_metadata", **request))["code"] == "conflict"
+    request.update(overwrite="replace_expected", expected_destination_sha256=sha256(output.read_bytes()).hexdigest())
+    edit_fixture(donor, "-XMP-dc:Title=Second fixture title")
+    preview = await call(session, "copy_metadata", **request)
+    edit_fixture(output, "-XMP-dc:Description=Concurrent change")
+    changed = output.read_bytes()
+    stale = await call(session, "copy_metadata", **request, preview=False, expected_preview=preview["preview_token"])
+    assert stale["code"] == "conflict" and output.read_bytes() == changed, stale
+    request["expected_destination_sha256"] = sha256(changed).hexdigest()
+    await apply_preview(session, "copy_metadata", **request)
+    assert native_tags(output, "-XMP-dc:Title")["XMP-dc:Title"] == "Second fixture title"
+    edit_fixture(donor, "-XMP-dc:Rights=Different notice")
+    bad = await call(session, "copy_metadata", donor=donor.name, source=source.name, destination="bad.webp",
+                     fields=["copyright"])
+    assert bad["code"] == "conflict" and not (root / "bad.webp").exists(), bad
+    bad = await call(session, "copy_metadata", donor=donor.name, source=source.name, destination="bad.webp",
+                     fields=["description"])
+    assert bad["code"] == "conflict", bad
+
+    records = [
+        {"source": donor.name, "destination": "z-manifest.jpg",
+         "operations": [{"op": "set", "field": "title", "value": "Manifest title"}]},
+        {"source": source.name, "destination": "a-manifest.webp",
+         "operations": [{"op": "set", "field": "copyright", "value": "Manifest notice"}]},
+    ]
+    preview = await call(session, "apply_metadata_manifest", records=records)
+    assert preview["status"] == "preview" and preview == await call(session, "apply_metadata_manifest", records=records)
+    assert [row["destination"] for row in preview["files"]] == [record["destination"] for record in records]
+    assert all(not (root / record["destination"]).exists() for record in records), preview
+    apply = [{**record, "expected_preview": row["preview_token"]} for record, row in zip(records, preview["files"])]
+    edit_fixture(donor, "-IFD0:Model=Changed fixture model")
+    result = await call(session, "apply_metadata_manifest", records=apply, preview=False)
+    assert result["status"] == "incomplete" and result["counts"] == {"error": 1, "ok": 1}, result
+    assert result["files"][0]["code"] == "conflict" and not (root / records[0]["destination"]).exists(), result
+    assert native_tags(root / records[1]["destination"], "-XMP-dc:Rights")["XMP-dc:Rights"] == "Manifest notice"
+    assert source.read_bytes() == original
+
+
+async def check_privacy_and_gps(root, session):
+    directory = root / "privacy"
+    directory.mkdir()
+    path = directory / "b-tagged.jpg"
+    shutil.copyfile(root / "geo.jpg", path)
+    (directory / "a-page.pdf").write_bytes(pdf_fixture())
+    edit_fixture(path, "-IFD0:Copyright=Synthetic notice", "-ExifIFD:SerialNumber=FixtureSerial",
+                 "-ExifIFD:LensSerialNumber=FixtureLens", "-XMP-aux:SerialNumber=FixtureAux",
+                 "-XMP-aux:LensSerialNumber=FixtureAuxLens", "-XMP-exifEX:SerialNumber=FixtureBody",
+                 "-XMP-exif:GPSLatitude=1.25N", "-XMP-exif:GPSLongitude=2.5W",
+                 "-XMP-exif:GPSAltitude=3.5", "-XMP-exif:GPSAltitudeRef#=1")
+    original = path.read_bytes()
+    request = {"directory": "privacy"}
+    audit = await call(session, "audit_sensitive_metadata", **request)
+    assert audit == await call(session, "audit_sensitive_metadata", **request)
+    assert [row["path"] for row in audit["files"]] == ["privacy/a-page.pdf", "privacy/b-tagged.jpg"], audit
+    assert audit["files"][0]["status"] == "unsupported" and "JPEG" in audit["coverage"], audit
+    for field in ("location", "device_identifier"):
+        details = audit["files"][1]["fields"][field]
+        assert details["status"] == "present" and all("value" not in item for item in details["observations"]), audit
+    assert "FixtureSerial" not in json.dumps(audit), audit
+    values = await call(session, "audit_sensitive_metadata", **request, include_values=True)
+    details = values["files"][1]["fields"]
+    assert any(item["value"] == "FixtureSerial" for item in details["device_identifier"]["observations"]), details
+    assert any(item["value"] == -2.5 for item in details["location"]["observations"]), details
+    edited = await apply_preview(
+        session, "set_gps", source="privacy/b-tagged.jpg", destination="new-gps.jpg", latitude=-1, longitude=2,
+    )
+    assert "GPS:GPSAltitude" not in edited["verified_tags"], edited
+    gps = native_tags(root / "new-gps.jpg", "-GPS:all")
+    assert gps["GPS:GPSLatitude"] == 1 and gps["GPS:GPSLatitudeRef"] == "S", gps
+    assert gps["GPS:GPSLongitude"] == 2 and gps["GPS:GPSLongitudeRef"] == "E", gps
+    assert gps["GPS:GPSAltitude"] == 3.5 and gps["GPS:GPSAltitudeRef"] == 1, gps
+    stripped = await apply_preview(
+        session, "strip_metadata", source="privacy/b-tagged.jpg", destination="privacy/stripped.jpg",
+        profile="photo_location_and_serials",
+    )
+    assert stripped["remaining_selected_tags"] == [] and "ExifIFD:SerialNumber" in stripped["checked_tags"], stripped
+    audit = await call(session, "audit_sensitive_metadata", **request)
+    assert audit["counts"]["location"]["missing"] == audit["counts"]["device_identifier"]["missing"] == 1, audit
+    assert native_tags(directory / "stripped.jpg", "-IFD0:Copyright")["IFD0:Copyright"] == "Synthetic notice"
+    # Compare the JPEG scan payload after its Start of Scan marker.
+    for output in (root / "new-gps.jpg", directory / "stripped.jpg"):
+        assert original.split(b"\xff\xda", 1)[1] == output.read_bytes().split(b"\xff\xda", 1)[1]
+    assert path.read_bytes() == original
+
+
+async def check_inconsistency_and_dates(root, session):
+    directory = root / "dates"
+    directory.mkdir()
+    for name in ("match.jpg", "different.jpg", "unknown.jpg"):
+        shutil.copyfile(root / "sample.jpg", directory / name)
+    common = ("-ExifIFD:DateTimeOriginal=2026:01:02 00:04:05", "-ExifIFD:SubSecTimeOriginal=00120",
+              "-IFD0:Copyright=Fixture notice")
+    for name in ("match.jpg", "different.jpg"):
+        edit_fixture(directory / name, *common, "-ExifIFD:OffsetTimeOriginal=+02:00")
+    edit_fixture(directory / "match.jpg", "-XMP-exif:DateTimeOriginal=2026:01:01 22:04:05.0012Z")
+    edit_fixture(directory / "different.jpg", "-XMP-exif:DateTimeOriginal=2026:01:01 23:04:05.0012Z")
+    edit_fixture(directory / "unknown.jpg", *common)
+    (directory / "owners.html").write_text(
+        '<!doctype html><html><head><meta name="author" content="First fixture">'
+        '<meta name="author" content="Second fixture"></head><body></body></html>\n', encoding="utf-8",
+    )
+    request = {"directory": "dates", "fields": ["capture_date", "creator"]}
+    audit = await call(session, "find_inconsistent_metadata", **request)
+    assert audit == await call(session, "find_inconsistent_metadata", **request)
+    rows = {row["path"]: row["fields"] for row in audit["files"]}
+    assert rows["dates/different.jpg"]["capture_date"]["status"] == "conflicting", rows
+    assert rows["dates/match.jpg"]["capture_date"]["status"] == "consistent", rows
+    assert rows["dates/unknown.jpg"]["capture_date"]["status"] == "ambiguous", rows
+    creators = rows["dates/owners.html"]["creator"]
+    assert creators["status"] == "conflicting", creators
+    assert {item["backend"] for item in creators["observations"]} == {"exiftool", "pandoc"}, creators
+
+    original = (directory / "match.jpg").read_bytes()
+    change = await apply_preview(session, "normalize_metadata_dates",
+                                 source="dates/match.jpg", destination="utc.jpg")
+    assert change["original"]["date"] == "2026:01:02 00:04:05", change
+    assert change["original"]["offset"] == "+02:00", change
+    assert change["normalized"] == {"date": "2026:01:01 22:04:05", "offset": "+00:00", "subseconds": "00120"}, change
+    actual = native_tags(root / "utc.jpg", "-ExifIFD:DateTimeOriginal", "-ExifIFD:OffsetTimeOriginal",
+                         "-ExifIFD:SubSecTimeOriginal", "-IFD0:Copyright")
+    assert actual["ExifIFD:DateTimeOriginal"] == change["normalized"]["date"], actual
+    assert actual["ExifIFD:OffsetTimeOriginal"] == "+00:00" and actual["ExifIFD:SubSecTimeOriginal"] == "00120", actual
+    assert actual["IFD0:Copyright"] == "Fixture notice" and (directory / "match.jpg").read_bytes() == original, actual
+    conflict = await call(session, "normalize_metadata_dates", source="dates/match.jpg", destination="bad-date.jpg",
+                          source_offset="+03:00")
+    assert conflict["code"] == "conflict", conflict
+    request = {"source": "dates/unknown.jpg", "destination": "explicit.jpg"}
+    bad = await call(session, "normalize_metadata_dates", **request)
+    assert bad["code"] == "conflict" and not (root / "explicit.jpg").exists(), bad
+    changed = await apply_preview(session, "normalize_metadata_dates", **request, source_offset="-01:00")
+    assert changed["original"]["offset"] is None and changed["original"]["effective_offset"] == "-01:00", changed
+    assert changed["normalized"]["date"] == "2026:01:02 01:04:05", changed
+
+
+async def check_document_inventory(root, session):
+    docs = root / "inventory"
+    docs.mkdir()
+    (docs / "z.md").write_text(
+        "---\ntitle: Fixture title\nauthor: [Fixture A, Fixture B]\n---\n\nPrivate body marker.\n", encoding="utf-8",
+    )
+    (docs / "b.html").write_text(
+        "<html><head><title>HTML fixture</title></head><body>Private body marker.</body></html>", encoding="utf-8",
+    )
+    (docs / "a.pdf").write_bytes(pdf_fixture())
+    (docs / "large.md").write_text("---\ntitle: " + "a" * 1100 + "\n---\n", encoding="utf-8")
+    request = {"directory": "inventory", "fields": ["title", "creator"]}
+    report = await call(session, "inventory_document_metadata", **request)
+    assert report == await call(session, "inventory_document_metadata", **request)
+    pdf, html, large, markdown = report["files"]
+    assert [row["path"] for row in report["files"]] == [
+        "inventory/a.pdf", "inventory/b.html", "inventory/large.md", "inventory/z.md",
+    ], report
+    assert pdf["status"] == "unsupported" and large["code"] == "limit_exceeded", report
+    assert html["source_format"] == "html" and html["attributes"]["title"] == "HTML fixture", html
+    assert markdown["source_format"] == "markdown" and markdown["attributes"]["creator"] == ["Fixture A", "Fixture B"]
+    assert "Private body marker" not in json.dumps(report), report
+
+    for index in reversed(range(101)):
+        (docs / f"extra{index:03}.dat").touch()
+    limited = await call(session, "inventory_document_metadata", **request)
+    assert limited["status"] == "incomplete" and limited["limits"] == ["file_count"], limited
+    assert len(limited["files"]) == 100 and limited["unprocessed"][0] == "inventory/extra098.dat", limited
 
 
 async def apply_preview(session, name, **arguments):

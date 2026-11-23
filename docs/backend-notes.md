@@ -129,7 +129,7 @@ They are server policy limits. The native engines can have different limits.
   unprocessed files. Use at most two concurrent backend calls, a five-second
   per-call deadline, a 60-second request deadline, and a 1 MiB native output cap.
   Limit source size to 64 MiB per file and 256 MiB per request. Limit Pandoc
-  input to 2 MiB. Limit CSV output to 1 MiB.
+  input to 2 MiB. Limit CSV output to 1 MiB and structured responses to 128 KiB.
 - Field enums are `copyright`, `creator`, `description`, `title`, `subject`,
   `date`, `capture_date`, `language`, `keywords`, `camera_model`,
   `width`, `height`, `duration`, `page_count`, `location`, and
@@ -162,14 +162,14 @@ They are server policy limits. The native engines can have different limits.
 | `set_author` | Common write inputs and one creator string. | Same patch result through the creator target in the matrix. | Preview `audio.mp3` to `review.mp3`, creator `Sample creator`. |
 | `set_description` | Common write inputs and one description string. | Same patch result through the description target in the matrix. | Preview `photo.jpg` to `review.jpg`, description `Sample caption`. |
 | `write_metadata` | Common write inputs and one to four distinct supported `set` operations. | One staged native edit or library save with per-field verification. | Preview `photo.jpg` to `review.jpg` with title and copyright. |
-| `copy_metadata` | Donor, target source, destination, one to four writable fields, common preview/preconditions, and overwrite `reject` (default) or `replace_expected`. | Read canonical donor values, reject ambiguous, missing, or multi-valued selections, and map a typed patch. | Copy title from `photo.jpg` to `photo.webp` via `review.webp`. |
+| `copy_metadata` | Donor, target source, destination, one to four writable fields, and common preview inputs. Overwrite defaults to `reject`. Use `replace_expected` with `expected_destination_sha256` to replace an existing derivative. | Reject a missing, ambiguous, or multi-valued donor field. Bind the preview to the donor and source digests. Check the destination digest before replacing it. | Copy title from `photo.jpg` to `photo.webp` via `review.webp`. |
 | `strip_metadata` | Common write inputs and the `photo_location_and_serials` profile, initially JPEG only. | Remove the EXIF GPS group and allowlisted XMP GPS and serial fields. Verify selected fields are absent and preserve unrelated fields. Report the checked tags and limits. | Preview the profile on `photo.jpg` to `share.jpg`. |
 | `set_gps` | Common write inputs, JPEG only. Latitude and longitude are finite signed degrees within ±90 and ±180. Optional finite altitude within -500 to 10,000 m. | Map numbers to EXIF GPS values and references. Omitted altitude preserves prior altitude. Verify within 0.000001 degrees and 0.01 m. | Preview latitude 1.25, longitude -2.5, altitude 3.5 to `geo.jpg`. |
-| `find_inconsistent_metadata` | Directory and depth. One or more of copyright, creator, date, and capture date. | Source-level conflicts. Compare date instants only when both offsets are explicit and valid. | Compare copyright aliases in `exports`. |
+| `find_inconsistent_metadata` | Directory and depth. Select copyright, creator, date, or capture date. Default to all four. | Keep native and semantic sources separate. Compare explicit date instants in UTC. Flag missing or invalid offsets as ambiguous. | Compare copyright aliases in `exports`. |
 | `audit_sensitive_metadata` | Directory and depth, location and/or device identifier. `include_values=false` by default. | Presence and incomplete coverage from explicit native fields. No claim about unexamined document, proprietary, or embedded payloads. | Scan `exports` for device identifier presence. |
-| `normalize_metadata_dates` | Common write inputs, JPEG capture date only, target UTC, existing explicit offset or an explicit source offset from -14:00 to +14:00 (minute precision). Reject ambiguous or invalid input. | Write the paired `DateTimeOriginal` and `OffsetTimeOriginal`. Verify the same instant at one-second precision and preserve original provenance in the result. | Convert `2026:01:02 03:04:05 +02:00` to `2026:01:02 01:04:05 +00:00`. |
-| `apply_metadata_manifest` | Up to 25 common write records, one to four operations each, and common preview/preconditions. | Validate the full manifest and duplicates before writes. Execute each file as a separate verified transaction and report ordered results. | Preview two JPEG patches with distinct destinations. |
-| `inventory_document_metadata` | Directory, depth, and the semantic field selection from `read_document_attributes`. | Pandoc scalar/list summaries with per-file reader and unsupported states. | Inventory titles and rights in `docs`, depth 1. |
+| `normalize_metadata_dates` | Common write inputs, JPEG EXIF capture date only, target UTC, and an embedded or explicit source offset from -14:00 to +14:00 (minute precision). Reject the unknown offset `-00:00` and conflicts between offsets. | Write the paired `DateTimeOriginal` and `OffsetTimeOriginal`. Preserve `SubSecTimeOriginal` and report the original EXIF values and effective offset. | Convert `2026:01:02 03:04:05 +02:00` to `2026:01:02 01:04:05 +00:00`. |
+| `apply_metadata_manifest` | Up to 25 records with source, destination, and one to four operations each. Apply requires each record's preview token. | Validate paths, duplicate destinations, input size, and response budget before writes. Process records in input order. Each file has a separate verified transaction and outcome. | Preview two JPEG patches with distinct destinations. |
+| `inventory_document_metadata` | Directory, depth, and the semantic field selection from `read_document_attributes`. | Read Markdown and HTML with Pandoc. Return scalar/list summaries and the reader for each supported file. Report other formats as unsupported. | Inventory titles and rights in `docs`, depth 1. |
 
 The JPEG privacy profile covers `GPS:all` and the following exact XMP and
 EXIF tags. Use this same field list for location and device checks on the
@@ -184,6 +184,19 @@ longitude with `-n`. `Composite:GPSLatitude` and related fields are derived.
 
 The audit and removal cover the declared fields. Other tags and embedded
 payloads can contain identifying information.
+
+ExifTool 12.76 creates default IFD0 fields when it adds EXIF GPS to a JPEG
+without EXIF. When removal empties an EXIF directory apart from its default
+fields, ExifTool drops that directory. The Docker check compares the JPEG scan
+payload and verifies that the copyright field survives removal. The
+preservation check allows the measured default values to disappear only
+when their directory disappears.
+
+The Docker date check uses independent EXIF and XMP capture dates. The
+comparison matches equal instants with different offsets and reports
+conflicting or ambiguous observations separately. The UTC write changes
+the selected EXIF date and offset. The XMP date and EXIF fractional seconds
+stay intact.
 
 ## Reproduce the native probes
 
