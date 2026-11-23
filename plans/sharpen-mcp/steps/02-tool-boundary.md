@@ -16,7 +16,9 @@ touches:
 lane: none
 requirements: [R2]
 gate: test -s tests/test_tool_contract.py && bash scripts/test_docker.sh && python3 scripts/check_context.py && git diff --check
-evidence: "The unchanged gate passed. Docker ran 22 tests and verified exact MCP discovery, invalid input rejection, Pandoc and ExifTool reads, and PNG and JPEG derivative read-back."
+evidence: gate passed 2026-11-23 (driver-verified)
+claimed_by: codex cli-default
+claimed_at: "2026-11-23T03:36:03Z"
 ---
 
 # Enforce the FastMCP tool boundary
