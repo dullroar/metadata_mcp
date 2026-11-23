@@ -7,6 +7,8 @@ This folder holds design notes, references, and guides.
 
 <!-- BEGIN GENERATED CONTEXT INDEX -->
 
+* [backend-notes.md](./backend-notes.md).
+  Read when: choosing metadata field mappings, rights audit coverage, or safe backend operations for sharpen-mcp.
 * [design/README.md](./design/README.md).
   Read when: changing the repository's design, boundaries or dependencies, or before simplifying a deliberate seam.
 

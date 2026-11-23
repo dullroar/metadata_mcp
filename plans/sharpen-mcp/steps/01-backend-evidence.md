@@ -1,6 +1,6 @@
 ---
 id: 01-backend-evidence
-status: pending
+status: done
 depends_on: []
 touches:
   - docs/backend-notes.md
@@ -9,7 +9,7 @@ touches:
 lane: none
 requirements: [R1]
 gate: test -s docs/backend-notes.md && python3 scripts/check_context.py && git diff --check
-evidence: ""
+evidence: "Backend matrix and catalog defaults recorded in docs/backend-notes.md. Native Docker probes and decoded content comparisons passed. Step gate passed."
 ---
 
 # Verify the backend capabilities
@@ -26,4 +26,14 @@ Write the results to `docs/backend-notes.md` and link it from `docs/README.md`. 
 
 ## Resume notes
 
-Pending.
+- Re-ran the synthetic probes in the local Docker image with runtime
+  networking disabled. The image reported ExifTool 12.76, Pandoc 3.1.3,
+  and Mutagen 1.48.1.
+- Verified grouped rights, text reader limits, and scoped JPEG privacy
+  removal. The four images, MP4, four audio files, and PDF had identical
+  decoded hashes before and after the tested edits.
+- Keep DOCX coverage incomplete in this image. ExifTool needs Archive::Zip
+  to decode the compressed fixture. Pandoc omits its subject, rights, and
+  custom property. ExifTool rejects DOCX writes.
+- The unchanged step gate passed. Context validation checked generated
+  indexes, plan structure, links, and secrets.
