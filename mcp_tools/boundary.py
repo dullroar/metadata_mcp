@@ -4,8 +4,10 @@ import json
 import os
 import stat
 import subprocess
+from contextvars import ContextVar
 from pathlib import Path
-from threading import Lock, Thread
+from threading import BoundedSemaphore, Lock, Thread
+from time import monotonic
 from typing import Annotated
 
 from jsonschema import Draft202012Validator
@@ -17,6 +19,14 @@ MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
 MAX_NATIVE_OUTPUT = 1024 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
+REQUEST_SECONDS = 60
+NATIVE_SECONDS = 5
+_request_deadline = ContextVar("metadata_request_deadline", default=None)
+_native_slots = BoundedSemaphore(2)
+
+
+def request_deadline() -> float:
+    return _request_deadline.get() or (monotonic() + REQUEST_SECONDS)
 
 
 class BoundaryError(Exception):
@@ -41,7 +51,11 @@ class MetadataMCP(FastMCP):
                 if not Draft202012Validator(tool.inputSchema).is_valid(arguments):
                     return BoundaryError("invalid_argument", "Arguments do not match the tool schema.").result()
                 break
-        return await super().call_tool(name, arguments)
+        deadline = _request_deadline.set(monotonic() + REQUEST_SECONDS)
+        try:
+            return await super().call_tool(name, arguments)
+        finally:
+            _request_deadline.reset(deadline)
 
 
 def local_path(
@@ -103,6 +117,18 @@ def safe_component(part: str) -> bool:
 
 def run_command(arguments: list[str]) -> tuple[int, str, str]:
     """Run fixed arguments with a five-second deadline and a combined output cap."""
+    deadline = min(request_deadline(), monotonic() + NATIVE_SECONDS)
+    if not _native_slots.acquire(timeout=max(0, deadline - monotonic())):
+        raise BoundaryError("limit_exceeded", "The native command could not start within its deadline.")
+    try:
+        if monotonic() >= deadline:
+            raise BoundaryError("limit_exceeded", "The request exceeded its deadline.")
+        return _capture_command(arguments, deadline)
+    finally:
+        _native_slots.release()
+
+
+def _capture_command(arguments, deadline):
     lock = Lock()
     buffers = [bytearray(), bytearray()]
     overflow = False
@@ -136,7 +162,7 @@ def run_command(arguments: list[str]) -> tuple[int, str, str]:
     for reader in readers:
         reader.start()
     try:
-        code = process.wait(timeout=5)
+        code = process.wait(timeout=max(0, deadline - monotonic()))
     except subprocess.TimeoutExpired as exc:
         process.kill()
         process.wait()

@@ -2,7 +2,10 @@
 
 import asyncio
 import base64
+import csv
 import json
+import shutil
+import subprocess
 import struct
 import sys
 import zlib
@@ -12,6 +15,7 @@ from tempfile import TemporaryDirectory
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mutagen.apev2 import APEv2
 
 # The entry point runs this file as a script from the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -52,6 +56,26 @@ def png_pixels(data):
             compressed.extend(data[offset + 8:offset + 8 + size])
         offset += size + 12
     return zlib.decompress(compressed)
+
+
+def pdf_fixture():
+    objects = (
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>",
+        b"<< /Length 4 >>\nstream\nq Q\nendstream",
+    )
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, item in enumerate(objects, 1):
+        offsets.append(len(data))
+        data.extend(f"{number} 0 obj\n".encode() + item + b"\nendobj\n")
+    xref = len(data)
+    data.extend(b"xref\n0 5\n0000000000 65535 f \n")
+    for offset in offsets:
+        data.extend(f"{offset:010d} 00000 n \n".encode())
+    data.extend(f"trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    return bytes(data)
 
 
 async def main():
@@ -125,7 +149,171 @@ async def main():
                     profile="photo_location_and_serials",
                 )
 
-    print("MCP stdio checks passed for discovery, rejection, Pandoc, ExifTool and PNG/JPEG read-back.")
+                await check_core_workflows(root, session)
+
+    print("MCP stdio checks passed for discovery, rejection, the core workflows and native read-back.")
+
+
+async def check_core_workflows(root, session):
+    assets = root / "exports"
+    assets.mkdir()
+    for name in ("blank.jpg", "conflict.jpg", "iptc.jpg", "native.jpg"):
+        shutil.copyfile(root / "sample.jpg", assets / name)
+    fixtures = Path(__file__).with_name("fixtures")
+    shutil.copyfile(fixtures / "tone.mp3", assets / "tune.mp3")
+    ape = APEv2()
+    ape["Copyright"] = "APE notice"
+    ape.save(assets / "tune.mp3")
+    (assets / "lost.jpg").write_text("The content has the wrong signature.", encoding="utf-8")
+    (assets / "unknown.dat").write_bytes(b"unmapped")
+    (assets / "blocked.docx").write_bytes(b"PK\x03\x04")
+    (assets / "empty.md").write_text('---\ncopyright: " " \n---\n\nBody.\n', encoding="utf-8")
+    (assets / "duplicate.md").write_text(
+        "---\ncopyright: Earlier\ncopyright: Later\n---\n\nBody.\n", encoding="utf-8",
+    )
+    (assets / "web.html").write_text(
+        '<!doctype html><html><head><meta name="copyright" content="One">'
+        '<meta name="copyright" content="Two"></head><body>Body.</body></html>\n',
+        encoding="utf-8",
+    )
+    nested = assets / "nested"
+    nested.mkdir()
+    (nested / "missing.md").write_text("Body only.\n", encoding="utf-8")
+    (nested / "numeric.md").write_text("---\ncopyright: 123\n---\n\nBody.\n", encoding="utf-8-sig")
+
+    def native_edit(name, *tags):
+        subprocess.run(["exiftool", "-overwrite_original", *tags, str(assets / name)],
+                       check=True, capture_output=True)
+
+    native_edit("conflict.jpg", "-IFD0:Copyright=Notice A", "-IPTC:CopyrightNotice=Notice B",
+                "-XMP-dc:Rights-fr=Avis", "-XMP-dc:Rights-x-default=Notice A")
+    native_edit("iptc.jpg", "-IPTC:CopyrightNotice=IPTC notice")
+    native_edit("native.jpg", "-IFD0:Copyright==2+3")
+
+    missing = await call(session, "find_missing_metadata", directory="exports", depth=1)
+    statuses = missing["paths_by_status"]
+    assert statuses == {
+        "missing": ["exports/blank.jpg", "exports/empty.md", "exports/nested/missing.md",
+                    "exports/nested/numeric.md"],
+        "incomplete": ["exports/blocked.docx", "exports/duplicate.md"],
+        "conflicting": ["exports/conflict.jpg", "exports/web.html"],
+        "present": ["exports/iptc.jpg", "exports/native.jpg", "exports/tune.mp3"],
+        "unreadable": ["exports/lost.jpg"],
+        "unsupported": ["exports/unknown.dat"],
+    }, missing
+    assert [row["path"] for row in missing["files"]] == sorted(row["path"] for row in missing["files"])
+    jpeg_conflict = next(row for row in missing["files"] if row["path"] == "exports/conflict.jpg")
+    assert jpeg_conflict["present"], jpeg_conflict
+    assert {"IFD0", "IPTC", "XMP-dc"} == {item["native_group"] for item in jpeg_conflict["observations"]}
+    assert "Rights-fr" in {item["native_field"] for item in jpeg_conflict["observations"]}
+    assert all("original_type" in item for item in jpeg_conflict["observations"])
+    assert (await call(session, "find_missing_metadata", directory="exports/blank.jpg"))["code"] == "invalid_argument"
+
+    audit = await call(session, "audit_metadata", directory="exports", fields=["copyright", "creator"], depth=1)
+    assert audit["counts"]["copyright"]["missing"] == 4, audit
+    assert audit["counts"]["copyright"]["with_values"] == 6, audit
+    assert audit["by_format"]["JPEG"]["copyright"]["conflicting"] == 1, audit
+    assert (await call(session, "audit_metadata", directory="exports", fields=["title", "title"]))["code"] == "invalid_argument"
+    comparison = await call(session, "compare_metadata", left="exports/blank.jpg",
+                            right="exports/conflict.jpg", fields=["copyright"])
+    difference = comparison["differences"]["copyright"]
+    assert difference["canonical_changed"] and difference["before"]["status"] == "missing", comparison
+    assert difference["after"]["status"] == "conflicting" and "container_offsets" in comparison["ignored"], comparison
+    reverse = await call(session, "compare_metadata", left="exports/blank.jpg", right="exports/lost.jpg")
+    assert reverse["code"] == "unreadable", reverse
+
+    request = {"directory": "exports", "destination": "review.csv", "fields": ["copyright"], "depth": 1}
+    old = await call(session, "export_metadata_csv", **request)
+    assert old["status"] == "preview" and not (root / "review.csv").exists(), old
+    native_edit("iptc.jpg", "-IPTC:CopyrightNotice=New notice")
+    stale = await call(session, "export_metadata_csv", **request, preview=False, expected_preview=old["preview_token"])
+    assert stale["code"] == "conflict" and not (root / "review.csv").exists(), stale
+    await apply_preview(session, "export_metadata_csv", **request)
+    with (root / "review.csv").open(encoding="utf-8", newline="") as stream:
+        table = csv.DictReader(stream)
+        assert table.fieldnames == [
+            "path", "format", "field", "status", "backend", "native_group", "native_field", "original_type", "value",
+        ]
+        rows = list(table)
+    formula = next(row for row in rows if row["path"] == "exports/native.jpg")
+    assert formula["value"] == "'=2+3" and formula["native_group"] == "IFD0", formula
+    assert next(row for row in rows if row["path"] == "exports/lost.jpg")["status"] == "unreadable"
+    assert (await call(session, "export_metadata_csv", **request))["code"] == "conflict"
+
+    scoped = await apply_preview(
+        session, "set_copyright", source="exports/conflict.jpg", destination="resolved.jpg",
+        copyright="New default notice",
+    )
+    after = scoped["after"]["copyright"]
+    assert after["status"] == "conflicting", scoped
+    assert {item["native_field"]: item["value"] for item in after["observations"]} == {
+        "Copyright": "Notice A", "CopyrightNotice": "Notice B", "Rights": "New default notice",
+        "Rights-fr": "Avis",
+    }, scoped
+
+    bad = await call(session, "read_metadata", path="exports/unknown.dat")
+    assert bad["code"] == "unsupported_format", bad
+    bad = await call(session, "read_document_attributes", path="original.png")
+    assert bad["code"] == "unsupported_format", bad
+    bad = await call(session, "inspect_file", path="../sample.jpg")
+    assert bad["code"] == "invalid_argument", bad
+    bad = await call(session, "set_copyright", source="exports/tune.mp3", destination="blocked.mp3", copyright="Notice")
+    assert bad["code"] == "unsupported_format", bad
+    bad = await call(session, "set_author", source="example.md", destination="blocked.md", author="Creator")
+    assert bad["code"] == "unsupported_field", bad
+    bad = await call(session, "set_description", source="example.html", destination="blocked.html", description="Caption")
+    assert bad["code"] == "unsupported_field", bad
+    bad = await call(session, "write_metadata", source="original.png", destination="blocked.jpg",
+                     operations=[{"op": "set", "field": "title", "value": "Title"}])
+    assert bad["code"] == "invalid_argument", bad
+
+    for name in ("tone.mp3", "tone.ogg", "tone.opus", "tone.flac"):
+        shutil.copyfile(fixtures / name, root / name)
+        baseline = (root / name).read_bytes()
+        before = await call(session, "read_metadata", path=name, fields=["duration"])
+        output = "review-" + name
+        await apply_preview(session, "set_author", source=name, destination=output, author="Sample creator")
+        after = await call(session, "read_metadata", path=output, fields=["creator", "duration"])
+        assert after["fields"]["creator"]["observations"][0]["value"] == ["Sample creator"], after
+        assert after["fields"]["duration"] == before["fields"]["duration"], after
+        assert 0.10 < after["fields"]["duration"]["observations"][0]["value"] < 0.2, after
+        assert (root / name).read_bytes() == baseline
+
+    for name, property_name, measured in (
+        ("image.tif", "width", 16), ("image.webp", "width", 16),
+        ("video.mp4", "width", 16), ("page.pdf", "page_count", 1),
+    ):
+        baseline = pdf_fixture() if name == "page.pdf" else (fixtures / name).read_bytes()
+        (root / name).write_bytes(baseline)
+        output = "review-" + name
+        patch = {"source": name, "destination": output, "operations": [
+            {"op": "set", "field": "copyright", "value": "Sample notice"},
+            {"op": "set", "field": "title", "value": "Sample title"},
+        ]}
+        change = await apply_preview(session, "write_metadata", **patch)
+        assert change["after"]["copyright"]["status"] == "present", change
+        after = await call(session, "read_metadata", path=output, fields=["copyright", "title", property_name])
+        assert after["fields"][property_name]["observations"][0]["value"] == measured, after
+        assert (root / name).read_bytes() == baseline
+    change = await apply_preview(
+        session, "set_description", source="original.png", destination="caption.png", description="Sample caption",
+    )
+    assert change["after"]["description"]["observations"][0]["value"] == "Sample caption", change
+    assert png_pixels((root / "caption.png").read_bytes()) == png_pixels((root / "original.png").read_bytes())
+
+    for name, data in (
+        ("rights.md", b'---\r\ncopyright: Old notice # keep\r\n---\r\n\r\nKeep **body**.\r\n'),
+        ("rights.html", b'<!doctype html><html><head><meta name="copyright" content="Old notice">'
+                        b'</head><body><p>Keep body.</p></body></html>\n'),
+    ):
+        (root / name).write_bytes(data)
+        output = "review-" + name
+        changed = await apply_preview(session, "set_copyright", source=name, destination=output, copyright="A & B: *C*")
+        assert changed["after"]["copyright"]["status"] == "present", changed
+        updated = (root / output).read_bytes()
+        new_scalar = updated[len(data.split(b"Old notice")[0]):-len(data.split(b"Old notice")[1])]
+        assert new_scalar and updated.replace(new_scalar, b"Old notice", 1) == data
+        assert (root / name).read_bytes() == data
 
 
 async def apply_preview(session, name, **arguments):
@@ -133,6 +321,7 @@ async def apply_preview(session, name, **arguments):
     assert preview["status"] == "preview", preview
     applied = await call(session, name, **arguments, preview=False, expected_preview=preview["preview_token"])
     assert applied["status"] == "ok", applied
+    return applied
 
 
 if __name__ == "__main__":

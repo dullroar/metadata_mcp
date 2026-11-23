@@ -13,7 +13,8 @@ from mcp_tools import boundary, native
 TOOLS = {
     "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
     "set_copyright", "set_author", "set_description", "copy_metadata", "set_gps",
-    "strip_metadata", "version",
+    "strip_metadata", "version", "find_missing_metadata", "audit_metadata",
+    "compare_metadata", "export_metadata_csv",
 }
 
 
@@ -75,6 +76,11 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
             ("set_gps", {**write, "latitude": 0, "longitude": 1, "longitudeRef": "E"}),
             ("strip_metadata", {**write, "profile": "all"}),
             ("copy_metadata", {**write, "donor": "image.jpg", "fields": ["all"]}),
+            ("find_missing_metadata", {"directory": ".", "depth": 3}),
+            ("audit_metadata", {"directory": ".", "fields": ["title", "title"]}),
+            ("compare_metadata", {"left": "image.jpg", "right": "../outside.jpg"}),
+            ("export_metadata_csv", {"directory": ".", "destination": "review.txt"}),
+            ("export_metadata_csv", {"directory": ".", "destination": "review.csv", "preview": False}),
         ]
         for name, arguments in cases:
             with self.subTest(name=name, arguments=arguments):

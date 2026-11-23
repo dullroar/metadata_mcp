@@ -7,11 +7,15 @@ from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
-from unicodedata import category, normalize
+from unicodedata import category
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, run_command
+from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, response_within_limit, run_command
+
+from .audio import AUDIO_FORMATS, audio_patch, read_audio
+from .documents import TEXT_FORMATS, HeadParser, read_document, read_text, text_patch
+from .observations import observation, summarize
 
 WriteField = Literal["copyright", "creator", "description", "title"]
 FieldName = Literal[
@@ -30,7 +34,8 @@ PDF = {**XMP, "creator": "PDF:Author", "title": "PDF:Title"}
 KEYS = dict(zip(DEFAULT_FIELDS, ("Keys:Copyright", "Keys:Author", "Keys:Description", "Keys:Title")))
 FORMATS = {
     ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF", ".png": "PNG",
-    ".webp": "WEBP", ".pdf": "PDF", ".mp4": "MP4", ".html": "HTML", ".htm": "HTML",
+    ".webp": "WEBP", ".pdf": "PDF", ".mp4": "MP4", ".docx": "DOCX",
+    **AUDIO_FORMATS, **TEXT_FORMATS,
 }
 WRITE_TARGETS = {"JPEG": XMP, "TIFF": XMP, "PNG": XMP, "WEBP": XMP, "PDF": PDF, "MP4": KEYS}
 
@@ -133,7 +138,7 @@ def exiftool(args: list[str]) -> tuple[str, str]:
     return stdout, stderr
 
 
-def query(path: Path, file_format: str, tags: tuple[str, ...]) -> dict:
+def query(path: Path, file_format: str, tags: tuple[str, ...], *, allow_warnings=False) -> dict:
     stdout, stderr = exiftool([
         "-j", "-G1:4", "-a", "-s", "-n", "-struct", "-File:FileType", "-Error", "-Warning",
         *("-" + tag for tag in dict.fromkeys(tags)), str(path),
@@ -145,11 +150,19 @@ def query(path: Path, file_format: str, tags: tuple[str, ...]) -> dict:
         row = rows[0]
     except (ValueError, RecursionError) as exc:
         raise BoundaryError("native_failure", "ExifTool returned an invalid result.") from exc
-    if row.get("File:FileType") != file_format or any(key.endswith(":Error") for key in row):
+    actual = row.get("File:FileType")
+    if actual == "Extended WEBP":
+        actual = "WEBP"
+    if actual != file_format or any(key.endswith(":Error") for key in row):
         raise BoundaryError("unreadable", "The native data does not match the expected format.")
-    if stderr.strip() or any(key.endswith(":Warning") for key in row):
+    warned = bool(stderr.strip()) or any(key.endswith(":Warning") for key in row)
+    if warned and not allow_warnings:
         raise BoundaryError("native_failure", "ExifTool reported a warning for the input.")
-    return {key: value for key, value in row.items() if key not in {"SourceFile", "File:FileType"}}
+    result = {key: value for key, value in row.items()
+              if key not in {"SourceFile", "File:FileType"} and not key.endswith(":Warning")}
+    if warned:
+        result["Warning"] = True
+    return result
 
 
 def matches(key: str, selector: str) -> bool:
@@ -172,42 +185,115 @@ def matches(key: str, selector: str) -> bool:
 
 def read_fields(path: Path, fields: list[FieldName]) -> dict:
     file_format = format_for(path)
+    if file_format == "DOCX":
+        raise BoundaryError("backend_unavailable", "DOCX metadata needs the Archive::Zip decoder.")
+    if file_format in AUDIO_FORMATS.values():
+        return read_audio(path, file_format, fields, observation, summarize)
+    if file_format == "MARKDOWN":
+        return read_document(path, "markdown", fields)
+    return read_exif_fields(path, file_format, fields)
+
+
+def read_catalog_fields(path, fields):
+    """Use both semantic and native metadata when HTML coverage needs both."""
+    try:
+        native = read_fields(path, fields)
+    except BoundaryError as native_error:
+        if native_error.code != "backend_unavailable" or format_for(path) != "HTML":
+            raise
+        semantic = read_document(path, "html", fields)
+        for field, details in semantic["fields"].items():
+            if field in READ_TAGS["HTML"]:
+                details.update(status="incomplete", observed_status=details["status"], code=native_error.code)
+        return {key: value for key, value in semantic.items() if key not in {"attributes", "omitted_attributes"}}
+    if native["format"] != "HTML":
+        return {key: value for key, value in native.items() if key not in {"attributes", "omitted_attributes"}}
+    checked = native["fields"]
+    try:
+        semantic = read_document(path, "html", fields)["fields"]
+        if "copyright" in fields:
+            head = HeadParser(read_text(path))
+            copyright = checked["copyright"]
+            if not head.complete or len(head.notices) != len(copyright["observations"]):
+                mark_incomplete(copyright, "unverified_layout")
+    except BoundaryError as exc:
+        for field, details in checked.items():
+            if field in READ_TAGS["HTML"]:
+                mark_incomplete(details, exc.code)
+        return native
+    for field, details in semantic.items():
+        if field not in READ_TAGS["HTML"]:
+            checked[field] = details
+        elif details["observations"]:
+            observed = checked[field].get("observed_status", checked[field]["status"])
+            if field == "copyright" and observed == "missing" and details["status"] in {"present", "conflicting"}:
+                checked[field]["observations"].extend(item for item in details["observations"] if item["status"] == "present")
+                mark_incomplete(checked[field], "source_disagreement")
+                checked[field]["observed_status"] = details["status"]
+            checked[field]["semantic_provenance"] = [
+                {"backend": item["backend"], "native_group": item["native_group"],
+                 "native_field": item["native_field"], "original_type": item["original_type"]}
+                for item in details["observations"]
+            ]
+    return native
+
+
+def mark_incomplete(details, reason):
+    observed = details.get("observed_status", details["status"])
+    details.update(status="incomplete", observed_status=observed, coverage_issue=reason)
+
+
+def read_exif_fields(path, file_format, fields):
     selectors = READ_TAGS[file_format]
     tags = tuple(tag for field in fields for tag in selectors.get(field, ()))
-    data = query(path, file_format, tags)
+    if file_format == "MP4":
+        tags += ("HandlerType",)
+        if "copyright" in fields:
+            tags += ("Copyright", "Rights")
+    data = query(path, file_format, tags, allow_warnings=True)
+    warned = data.pop("Warning", False)
+    track_types = {
+        key.split(":")[0]: value
+        for key, value in data.items() if key.startswith("Track") and key.endswith(":HandlerType")
+    }
     result = {}
     for field in fields:
         if field not in selectors:
             result[field] = {"status": "unsupported", "observations": []}
             continue
-        observations = []
-        notices = set()
+        items = []
         for key, value in sorted(data.items()):
             if not any(matches(key, tag) for tag in selectors[field]):
                 continue
-            if field not in {"location", "device_identifier"} and len(json.dumps(value, ensure_ascii=False).encode()) > 1024:
-                raise BoundaryError("limit_exceeded", "A native value exceeds the field size limit.")
-            if field in {"location", "device_identifier"}:
-                observation = {"present": True}
-            else:
-                observation = {"value": value}
-            status = "present"
-            if field == "copyright":
-                texts = value if isinstance(value, list) else [value]
-                nonempty = {normalize("NFC", text.strip()) for text in texts if isinstance(text, str) and text.strip()}
-                notices.update(nonempty)
-                status = "present" if nonempty else "missing"
             group, *parts = key.split(":")
-            observations.append({
-                "field": field, "backend": "exiftool", "native_group": group, "native_field": parts[-1],
-                "source": key, "status": status, **observation,
-            })
-        if len(observations) > 16:
-            raise BoundaryError("limit_exceeded", "A field exceeds the observation limit.")
-        status = "present" if any(item["status"] == "present" for item in observations) else "missing"
-        if len(notices) > 1:
-            status = "conflicting"
-        result[field] = {"status": status, "observations": observations}
+            if file_format == "MP4" and field in {"width", "height"} and track_types.get(group) != "vide":
+                continue
+            json_type = type(value).__name__
+            original_type = json_type
+            if field in DEFAULT_FIELDS or field in {"subject", "camera_model"}:
+                is_list = group == "XMP-dc" and parts[-1] == "Creator"
+                original_type = "list" if is_list else "str"
+                if isinstance(value, (int, float)):
+                    value = str(value)
+                if is_list and isinstance(value, str):
+                    value = [value]
+            if field == "date" and value == "0000:00:00 00:00:00":
+                value = None
+            items.append(observation(
+                field, "exiftool", group, parts[-1], value, original_type, source=key, json_type=json_type,
+            ))
+        details = summarize(field, items)
+        if warned:
+            mark_incomplete(details, "native_warning")
+        elif file_format == "MP4":
+            unverified_tracks = not track_types or set(track_types.values()) - {"vide", "soun"}
+            unverified_rights = field == "copyright" and any(
+                matches(key, "Copyright") or matches(key, "Rights")
+                for key in data if not any(matches(key, tag) for tag in selectors[field])
+            )
+            if unverified_tracks or unverified_rights:
+                mark_incomplete(details, "unverified_layout")
+        result[field] = details
     return {"status": "ok", "backend": "exiftool", "format": file_format, "fields": result}
 
 
@@ -223,6 +309,14 @@ def file_digest(path: Path, copy_to=None) -> str:
             if copy_to is not None:
                 copy_to.write(chunk)
     return digest.hexdigest()
+
+
+def edit_exiftool(staged, arguments):
+    stdout, stderr = exiftool(["-overwrite_original", *arguments, str(staged)])
+    if stderr.strip() or not any(
+        line.strip() in {"1 image files updated", "1 image files unchanged"} for line in stdout.splitlines()
+    ):
+        raise BoundaryError("native_failure", "ExifTool did not confirm the scoped edit.")
 
 
 def write_derivative(
@@ -243,14 +337,20 @@ def write_derivative(
 
     try:
         source_digest = file_digest(source)
-        arguments, verify = prepare(source, source_format)
+        prepared = prepare(source, source_format)
+        arguments, verify = prepared[:2]
+        editor = prepared[2] if len(prepared) >= 3 else None
+        details = prepared[3] if len(prepared) == 4 else {}
         plan = {
             "source": source_name, "destination": destination_name,
             "source_sha256": source_digest, "changes": arguments,
         }
         token = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
         if preview:
-            return {"status": "preview", "source_sha256": source_digest, "preview_token": token}
+            return response_within_limit({
+                "status": "preview", "source_sha256": source_digest, "preview_token": token,
+                **details,
+            })
         if token != expected_preview:
             raise BoundaryError("conflict", "The request or source has changed since preview.")
 
@@ -260,13 +360,12 @@ def write_derivative(
                 staged_digest = file_digest(source, copy_to=target)
             if staged_digest != source_digest:
                 raise BoundaryError("conflict", "The source changed before staging.")
-            stdout, stderr = exiftool(["-overwrite_original", *arguments, str(staged)])
-            if stderr.strip() or not any(
-                line.strip() in {"1 image files updated", "1 image files unchanged"}
-                for line in stdout.splitlines()
-            ):
-                raise BoundaryError("native_failure", "ExifTool did not confirm the scoped edit.")
-            verify(staged)
+            if editor is None:
+                edit_exiftool(staged, arguments)
+            else:
+                editor(staged)
+            verified = verify(staged) or {}
+            result = response_within_limit({"status": "ok", "destination": destination_name, **details, **verified})
             if local_path(source_name)[1] != source or file_digest(source) != source_digest:
                 raise BoundaryError("conflict", "The source changed before publication.")
             if local_path(destination_name, output=True)[1] != destination:
@@ -276,18 +375,48 @@ def write_derivative(
         raise BoundaryError("conflict", "The destination already exists.") from exc
     except OSError as exc:
         raise BoundaryError("native_failure", "Could not stage or publish the derivative.") from exc
-    return {"status": "ok", "destination": destination_name}
+    return result
+
+
+# These entries describe file layout or records generated by the editor.
+LAYOUT_TAGS = {
+    "StripOffsets", "TileOffsets", "ThumbnailOffset", "PreviewImageStart",
+    "OtherImageStart", "JpgFromRawStart", "MediaDataOffset", "WebP_Flags", "HandlerType",
+}
+
+
+def preserved_native(data, changed):
+    snapshot = {}
+    for key, value in data.items():
+        if any(matches(key, tag) for tag in changed):
+            continue
+        group, *parts = key.split(":")
+        tag = parts[-1]
+        if group in {"File", "System", "ExifTool", "Composite"} or tag in LAYOUT_TAGS:
+            continue
+        if key == "XMP-x:XMPToolkit":
+            continue
+        identity = (group, tag)
+        values = snapshot.setdefault(identity, [])
+        if group == "RIFF" and tag in {"ImageWidth", "ImageHeight"} and value in values:
+            continue
+        values.append(value)
+    return snapshot
 
 
 def patch_plan(values: dict[str, str]):
     def prepare(source: Path, file_format: str):
+        if file_format in AUDIO_FORMATS.values():
+            arguments, verify, edit = audio_patch(source, file_format, values)
+            return reporting_patch(source, values, arguments, verify, edit)
+        if file_format in {"HTML", "MARKDOWN"}:
+            arguments, verify, edit = text_patch(source, file_format, values, read_exif_fields)
+            return reporting_patch(source, values, arguments, verify, edit)
         targets = WRITE_TARGETS.get(file_format)
         if targets is None:
             raise BoundaryError("unsupported_format", "The format has no verified write mapping.")
         selected = {targets[field]: value for field, value in values.items()}
-        tags = tuple(dict.fromkeys(
-            tag for native_selectors in READ_TAGS[file_format].values() for tag in native_selectors
-        ))
+        tags = ("all",)
         before = query(source, file_format, tags)
         changed = tuple(tag.removesuffix("-x-default") for tag in selected)
         for key, value in before.items():
@@ -296,9 +425,8 @@ def patch_plan(values: dict[str, str]):
 
         def verify(staged: Path):
             after = query(staged, file_format, tags)
-            for key in before.keys() | after.keys():
-                if not any(matches(key, tag) for tag in changed) and before.get(key) != after.get(key):
-                    raise BoundaryError("readback_mismatch", "An unselected field changed.")
+            if preserved_native(before, changed) != preserved_native(after, changed):
+                raise BoundaryError("readback_mismatch", "An unselected native tag changed.")
             for tag, value in selected.items():
                 base = tag.removesuffix("-x-default")
                 actual = [item for key, item in after.items() if matches(key, base)]
@@ -307,13 +435,31 @@ def patch_plan(values: dict[str, str]):
                 if len(actual) != 1 or str(actual[0]) != value:
                     raise BoundaryError("readback_mismatch", "A changed field did not match read-back.")
 
-        return [f"-{tag}={value}" for tag, value in selected.items()], verify
+        return reporting_patch(
+            source, values, selected, verify,
+            lambda staged: edit_exiftool(staged, [f"-{tag}={value}" for tag, value in selected.items()]),
+        )
 
     return prepare
 
 
+def reporting_patch(source, values, targets, verify, edit):
+    def read(path):
+        return read_fields(path, list(values))["fields"]
+
+    before = read(source)
+
+    def verify_and_report(staged):
+        verify(staged)
+        return {"after": read(staged)}
+
+    return targets, verify_and_report, edit, {"targets": list(targets), "before": before}
+
+
 def copy_plan(donor: Path, fields: list[WriteField]):
     donor_format = format_for(donor)
+    if donor_format not in READ_TAGS:
+        raise BoundaryError("unsupported_format", "The donor format has no verified copy mapping.")
     if any(field not in READ_TAGS[donor_format] for field in fields):
         raise BoundaryError("unsupported_field", "A field is unavailable on the donor format.")
 
