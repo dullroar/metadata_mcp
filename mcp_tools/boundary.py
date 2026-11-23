@@ -1,0 +1,161 @@
+"""Shared input, path and process limits for metadata tools."""
+
+import json
+import os
+import stat
+import subprocess
+from pathlib import Path
+from threading import Lock, Thread
+from typing import Annotated
+
+from jsonschema import Draft202012Validator
+from mcp.server.fastmcp import FastMCP
+from pydantic import Field
+
+PathInput = Annotated[str, Field(min_length=1, max_length=1024)]
+MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
+MAX_NATIVE_OUTPUT = 1024 * 1024
+MAX_RESPONSE_BYTES = 128 * 1024
+
+
+class BoundaryError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+    def result(self) -> dict:
+        return {"status": "error", "code": self.code, "error": str(self)}
+
+
+class MetadataMCP(FastMCP):
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
+        return tools
+
+    async def call_tool(self, name, arguments):
+        for tool in await self.list_tools():
+            if tool.name == name:
+                if not Draft202012Validator(tool.inputSchema).is_valid(arguments):
+                    return BoundaryError("invalid_argument", "Arguments do not match the tool schema.").result()
+                break
+        return await super().call_tool(name, arguments)
+
+
+def local_path(
+    value: str,
+    *,
+    output: bool = False,
+    inspect: bool = False,
+    max_bytes: int = MAX_FILE_BYTES,
+) -> tuple[Path, Path]:
+    """Return the submitted and resolved paths within the configured root."""
+    parts = value.split("/")
+    if len(value.encode("utf-8", errors="surrogatepass")) > 1024 or not all(map(safe_component, parts)):
+        raise BoundaryError("invalid_argument", "Supply a root-relative local path without option syntax.")
+
+    root_key = "METADATA_OUTPUT_ROOT" if output else "METADATA_INPUT_ROOT"
+    try:
+        root = Path(os.environ.get(root_key, ".")).resolve(strict=True)
+        if not root.is_dir():
+            raise OSError
+    except (OSError, RuntimeError) as exc:
+        raise BoundaryError("invalid_argument", "The configured root is not a local directory.") from exc
+    path = root.joinpath(*parts)
+
+    try:
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            raise BoundaryError("invalid_argument", "The path resolves outside the configured root.")
+        if not all(map(safe_component, resolved.relative_to(root).parts)):
+            raise BoundaryError("invalid_argument", "The resolved path contains option syntax.")
+        if output:
+            if path.is_symlink() or path.exists():
+                raise BoundaryError("conflict", "The destination already exists.")
+            if not resolved.parent.is_dir():
+                raise BoundaryError("invalid_argument", "The destination parent must be a directory.")
+        else:
+            info = resolved.stat()
+            if not stat.S_ISREG(info.st_mode) and not (inspect and stat.S_ISDIR(info.st_mode)):
+                raise BoundaryError("invalid_argument", "The path must name a regular file.")
+            if stat.S_ISREG(info.st_mode) and info.st_size > max_bytes:
+                raise BoundaryError("limit_exceeded", "The input exceeds the file size limit.")
+    except FileNotFoundError as exc:
+        if not inspect:
+            raise BoundaryError("invalid_argument", "The input file does not exist.") from exc
+    except (OSError, RuntimeError) as exc:
+        raise BoundaryError("invalid_argument", "The local path cannot be resolved.") from exc
+    return path, resolved
+
+
+def safe_component(part: str) -> bool:
+    if part == ".":
+        return True
+    return (
+        bool(part) and not part.startswith(("-", "@", "~")) and not part.endswith((".", " "))
+        and not Path(part).is_reserved()
+        and not any(char in part for char in "\\:*?[]|<>%")
+        and not any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in part)
+    )
+
+
+def run_command(arguments: list[str]) -> tuple[int, str, str]:
+    """Run fixed arguments with a five-second deadline and a combined output cap."""
+    lock = Lock()
+    buffers = [bytearray(), bytearray()]
+    overflow = False
+
+    try:
+        process = subprocess.Popen(
+            arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except FileNotFoundError as exc:
+        raise BoundaryError("backend_unavailable", "The required command is unavailable.") from exc
+    except OSError as exc:
+        raise BoundaryError("native_failure", "The required command could not start.") from exc
+
+    def drain(stream, buffer):
+        nonlocal overflow
+        with stream:
+            while chunk := stream.read1(8192):
+                with lock:
+                    if overflow:
+                        return
+                    if sum(map(len, buffers)) + len(chunk) > MAX_NATIVE_OUTPUT:
+                        overflow = True
+                        process.kill()
+                        return
+                    buffer.extend(chunk)
+
+    readers = [
+        Thread(target=drain, args=(stream, buffer), daemon=True)
+        for stream, buffer in zip((process.stdout, process.stderr), buffers)
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        code = process.wait(timeout=5)
+    except subprocess.TimeoutExpired as exc:
+        process.kill()
+        process.wait()
+        raise BoundaryError("limit_exceeded", "The native command exceeded its deadline.") from exc
+    for reader in readers:
+        reader.join(timeout=0.1)
+    if any(reader.is_alive() for reader in readers):
+        raise BoundaryError("native_failure", "A native command left its output stream open.")
+    if overflow:
+        raise BoundaryError("limit_exceeded", "The native command exceeded the output limit.")
+    return code, *(buffer.decode("utf-8", errors="replace") for buffer in buffers)
+
+
+def response_within_limit(result: dict) -> dict:
+    if len(json.dumps(result, ensure_ascii=True).encode("utf-8")) > MAX_RESPONSE_BYTES:
+        raise BoundaryError("limit_exceeded", "The result exceeds the response size limit.")
+    return result
+
+
+def check_selection(fields: list, maximum: int) -> None:
+    if not 1 <= len(fields) <= maximum or len(set(fields)) != len(fields):
+        raise BoundaryError("invalid_argument", "Select a bounded list of distinct fields.")
