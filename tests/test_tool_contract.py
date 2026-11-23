@@ -15,6 +15,8 @@ TOOLS = {
     "set_copyright", "set_author", "set_description", "copy_metadata", "set_gps",
     "strip_metadata", "version", "find_missing_metadata", "audit_metadata",
     "compare_metadata", "export_metadata_csv",
+    "find_inconsistent_metadata", "audit_sensitive_metadata", "normalize_metadata_dates",
+    "apply_metadata_manifest", "inventory_document_metadata",
 }
 
 
@@ -42,6 +44,10 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         operation = catalog["write_metadata"]["$defs"]["SetOperation"]
         self.assertIs(operation["additionalProperties"], False)
         self.assertEqual(operation["properties"]["field"]["enum"], ["copyright", "creator", "description", "title"])
+        manifest = catalog["apply_metadata_manifest"]
+        self.assertEqual(manifest["properties"]["records"]["maxItems"], 25)
+        self.assertIs(manifest["$defs"]["ManifestRecord"]["additionalProperties"], False)
+        self.assertIs(manifest["$defs"]["SetOperation"]["additionalProperties"], False)
 
     async def assert_rejected(self, name, arguments, code="invalid_argument"):
         with (
@@ -58,6 +64,7 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_extras_raw_options_types_and_out_of_range_values(self):
         write = {"source": "image.jpg", "destination": "output.jpg"}
         operation = {"op": "set", "field": "title", "value": "Example"}
+        record = {**write, "operations": [operation]}
         cases = [
             ("inspect_file", {"path": "image.jpg", "recursive": True}),
             ("inspect_file", {"path": "image.jpg", "blame_start_line": 1, "blame_end_line": 101}),
@@ -81,10 +88,45 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
             ("compare_metadata", {"left": "image.jpg", "right": "../outside.jpg"}),
             ("export_metadata_csv", {"directory": ".", "destination": "review.txt"}),
             ("export_metadata_csv", {"directory": ".", "destination": "review.csv", "preview": False}),
+            ("find_inconsistent_metadata", {"directory": ".", "fields": ["title"]}),
+            ("audit_sensitive_metadata", {"directory": ".", "include_values": "true"}),
+            ("audit_sensitive_metadata", {"directory": ".", "fields": ["location", "location"]}),
+            ("normalize_metadata_dates", {**write, "source_offset": "+14:01"}),
+            ("normalize_metadata_dates", {**write, "source_offset": "-00:00"}),
+            ("normalize_metadata_dates", {**write, "target_timezone": "local"}),
+            ("copy_metadata", {**write, "donor": "image.jpg", "fields": ["title"], "overwrite": "replace_expected"}),
+            ("apply_metadata_manifest", {"records": [record] * 26}),
+            ("apply_metadata_manifest", {"records": [{**record, "extra": True}]}),
+            ("apply_metadata_manifest", {"records": [record, {**record, "operations": [operation, operation]}]}),
+            ("apply_metadata_manifest", {"records": [record], "preview": False}),
+            ("inventory_document_metadata", {"directory": ".", "fields": ["location"]}),
         ]
         for name, arguments in cases:
             with self.subTest(name=name, arguments=arguments):
                 await self.assert_rejected(name, arguments)
+
+    async def test_manifest_rejects_duplicate_output_and_input_overlap_before_dispatch(self):
+        record = {
+            "source": "image.jpg", "destination": "new.jpg",
+            "operations": [{"op": "set", "field": "title", "value": "Example"}],
+        }
+        await self.assert_rejected("apply_metadata_manifest", {
+            "records": [record, {**record, "destination": "./new.jpg"}],
+        }, "conflict")
+        with patch.dict(os.environ, {"METADATA_OUTPUT_ROOT": str(self.input)}):
+            await self.assert_rejected("apply_metadata_manifest", {
+                "records": [{**record, "destination": "image.jpg"}],
+            }, "conflict")
+
+    async def test_manifest_rejects_an_oversize_response_before_dispatch(self):
+        prefix = ("é" * 100 + "/") * 4 + "é" * 90
+        records = [
+            {"source": prefix + "source.jpg", "destination": prefix + f"{index}.jpg",
+             "operations": [{"op": "set", "field": "title", "value": "Example"}],
+             "expected_preview": "0" * 64}
+            for index in range(25)
+        ]
+        await self.assert_rejected("apply_metadata_manifest", {"records": records, "preview": False}, "limit_exceeded")
 
     async def test_rejects_path_options_escapes_and_symlink_targets(self):
         outside = self.root / "outside.jpg"

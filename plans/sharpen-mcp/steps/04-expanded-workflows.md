@@ -25,4 +25,17 @@ If a pinned backend lacks a capability, record the actual failing probe and safe
 
 ## Resume notes
 
-Pending.
+- Implemented the eight expanded workflows. Copy checks the donor, source,
+  and any approved replacement. Each manifest record has its own preview
+  token and verified write. Scan results use path order. Manifest results
+  use record order.
+- Docker stdio checks cover source preservation, stale preview conflicts,
+  partial manifest results, location and serial presence, altitude omission,
+  and privacy removal. They also cover equal and conflicting date instants,
+  missing offsets, fractional seconds, document reader coverage, and scan
+  limits. Repeated previews and read-only calls give the same results.
+- ExifTool can drop default EXIF fields when it removes an empty directory.
+  The check permits only the measured default values for a removed
+  directory. The JPEG scan data and unrelated copyright survive.
+- The unchanged gate passed with 24 unit tests, MCP stdio checks, context
+  checks, and whitespace validation. The driver can rerun the gate.

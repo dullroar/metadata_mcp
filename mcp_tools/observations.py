@@ -18,20 +18,20 @@ def notices(value):
     return {text for text in text_values(value) if not re.fullmatch(r"[a-z][a-z0-9+.-]*://\S+", text, re.I)}
 
 
-def observation(field, backend, group, tag, value, original_type, **provenance):
+def observation(field, backend, group, tag, value, original_type, *, include_sensitive=False, **provenance):
     result = {
         "field": field, "backend": backend, "native_group": group, "native_field": tag,
         "original_type": original_type, "status": "present", **provenance,
     }
-    if field in PRESENCE_ONLY:
-        result["present"] = True
-        return result
-    if len(json.dumps(value, ensure_ascii=False).encode()) > 1024:
-        raise BoundaryError("limit_exceeded", "A native value exceeds the field size limit.")
     if value is None or value == [] or (field == "copyright" and not notices(value)):
         result["status"] = "missing"
     elif isinstance(value, str) and not value.strip():
         result["status"] = "missing"
+    if field in PRESENCE_ONLY and not include_sensitive:
+        result["present"] = result["status"] == "present"
+        return result
+    if len(json.dumps(value, ensure_ascii=False).encode()) > 1024:
+        raise BoundaryError("limit_exceeded", "A native value exceeds the field size limit.")
     result["value"] = value
     return result
 

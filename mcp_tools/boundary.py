@@ -62,6 +62,7 @@ def local_path(
     value: str,
     *,
     output: bool = False,
+    allow_existing: bool = False,
     inspect: bool = False,
     max_bytes: int = MAX_FILE_BYTES,
 ) -> tuple[Path, Path]:
@@ -86,7 +87,9 @@ def local_path(
         if not all(map(safe_component, resolved.relative_to(root).parts)):
             raise BoundaryError("invalid_argument", "The resolved path contains option syntax.")
         if output:
-            if path.is_symlink() or path.exists():
+            if path.is_symlink() or (
+                path.exists() and (not allow_existing or not path.is_file())
+            ):
                 raise BoundaryError("conflict", "The destination already exists.")
             if not resolved.parent.is_dir():
                 raise BoundaryError("invalid_argument", "The destination parent must be a directory.")

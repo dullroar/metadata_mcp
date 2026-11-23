@@ -6,16 +6,18 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
+from time import monotonic
 from typing import Annotated, Literal
 from unicodedata import category
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, response_within_limit, run_command
+from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, request_deadline, response_within_limit, run_command
 
 from .audio import AUDIO_FORMATS, audio_patch, read_audio
 from .documents import TEXT_FORMATS, HeadParser, read_document, read_text, text_patch
-from .observations import observation, summarize
+from .observations import notices, observation, summarize, text_values
 
 WriteField = Literal["copyright", "creator", "description", "title"]
 FieldName = Literal[
@@ -25,6 +27,7 @@ FieldName = Literal[
 ]
 DEFAULT_FIELDS: tuple[FieldName, ...] = ("copyright", "creator", "description", "title")
 PreviewToken = Annotated[str, Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")]
+_publish_lock = Lock()
 
 XMP = dict(zip(DEFAULT_FIELDS, (
     "XMP-dc:Rights-x-default", "XMP-dc:Creator", "XMP-dc:Description-x-default",
@@ -54,7 +57,8 @@ IMAGE = {
                                              ("IFD0:ImageDescription",), ()))
 }
 IMAGE.update(
-    capture_date=("ExifIFD:DateTimeOriginal", "ExifIFD:OffsetTimeOriginal"),
+    capture_date=("ExifIFD:DateTimeOriginal", "ExifIFD:OffsetTimeOriginal", "ExifIFD:SubSecTimeOriginal",
+                  "XMP-exif:DateTimeOriginal"),
     camera_model=("IFD0:Model",), width=("ImageWidth",), height=("ImageHeight",),
     location=("GPS:all", *GPS), device_identifier=SERIALS,
 )
@@ -84,9 +88,9 @@ READ_TAGS = {
         "duration": ("QuickTime:Duration",), "width": ("ImageWidth",),
         "height": ("ImageHeight",), "date": ("QuickTime:CreateDate",),
     },
-    "HTML": dict(zip(DEFAULT_FIELDS, (
+    "HTML": {**dict(zip(DEFAULT_FIELDS, (
         ("HTML:Copyright", "HTML:Rights"), ("HTML:Author",), ("HTML:Description",), ("HTML:Title",),
-    ))),
+    ))), "date": ("HTML:Date",)},
 }
 
 
@@ -194,7 +198,7 @@ def read_fields(path: Path, fields: list[FieldName]) -> dict:
     return read_exif_fields(path, file_format, fields)
 
 
-def read_catalog_fields(path, fields):
+def read_catalog_fields(path, fields, *, separate_semantic=False):
     """Use both semantic and native metadata when HTML coverage needs both."""
     try:
         native = read_fields(path, fields)
@@ -224,6 +228,13 @@ def read_catalog_fields(path, fields):
     for field, details in semantic.items():
         if field not in READ_TAGS["HTML"]:
             checked[field] = details
+        elif separate_semantic:
+            native_details = checked[field]
+            combined = summarize(field, native_details["observations"] + details["observations"])
+            coverage_issue = native_details.get("coverage_issue")
+            native_details.update(combined)
+            if coverage_issue:
+                mark_incomplete(native_details, coverage_issue)
         elif details["observations"]:
             observed = checked[field].get("observed_status", checked[field]["status"])
             if field == "copyright" and observed == "missing" and details["status"] in {"present", "conflicting"}:
@@ -243,7 +254,7 @@ def mark_incomplete(details, reason):
     details.update(status="incomplete", observed_status=observed, coverage_issue=reason)
 
 
-def read_exif_fields(path, file_format, fields):
+def read_exif_fields(path, file_format, fields, *, include_sensitive=False):
     selectors = READ_TAGS[file_format]
     tags = tuple(tag for field in fields for tag in selectors.get(field, ()))
     if file_format == "MP4":
@@ -270,7 +281,7 @@ def read_exif_fields(path, file_format, fields):
                 continue
             json_type = type(value).__name__
             original_type = json_type
-            if field in DEFAULT_FIELDS or field in {"subject", "camera_model"}:
+            if field in DEFAULT_FIELDS or field in {"subject", "camera_model", "date", "capture_date"}:
                 is_list = group == "XMP-dc" and parts[-1] == "Creator"
                 original_type = "list" if is_list else "str"
                 if isinstance(value, (int, float)):
@@ -281,6 +292,7 @@ def read_exif_fields(path, file_format, fields):
                 value = None
             items.append(observation(
                 field, "exiftool", group, parts[-1], value, original_type, source=key, json_type=json_type,
+                include_sensitive=include_sensitive,
             ))
         details = summarize(field, items)
         if warned:
@@ -325,17 +337,30 @@ def write_derivative(
     preview: bool,
     expected_preview: str | None,
     prepare: Callable,
+    *,
+    expected_destination_sha256: str | None = None,
 ) -> dict:
-    """Validate both paths, bind apply to a preview and publish without replacing."""
+    """Bind a verified derivative to its preview and publish it atomically."""
+    deadline = request_deadline()
     if not preview and expected_preview is None:
         raise BoundaryError("invalid_argument", "Apply requires the token from a preview.")
     _, source = local_path(source_name)
-    _, destination = local_path(destination_name, output=True)
+    replace = expected_destination_sha256 is not None
+    _, destination = local_path(destination_name, output=True, allow_existing=replace)
+    if source == destination:
+        raise BoundaryError("conflict", "The destination must differ from the source.")
     source_format = format_for(source)
     if format_for(destination) != source_format:
         raise BoundaryError("invalid_argument", "The destination must use the source format.")
 
     try:
+        def check_destination():
+            if local_path(destination_name, output=True, allow_existing=replace)[1] != destination:
+                raise BoundaryError("conflict", "The destination path changed.")
+            if replace and (not destination.is_file() or file_digest(destination) != expected_destination_sha256):
+                raise BoundaryError("conflict", "The destination does not match the expected digest.")
+
+        check_destination()
         source_digest = file_digest(source)
         prepared = prepare(source, source_format)
         arguments, verify = prepared[:2]
@@ -345,6 +370,8 @@ def write_derivative(
             "source": source_name, "destination": destination_name,
             "source_sha256": source_digest, "changes": arguments,
         }
+        if replace:
+            plan["destination_sha256"] = expected_destination_sha256
         token = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
         if preview:
             return response_within_limit({
@@ -368,9 +395,14 @@ def write_derivative(
             result = response_within_limit({"status": "ok", "destination": destination_name, **details, **verified})
             if local_path(source_name)[1] != source or file_digest(source) != source_digest:
                 raise BoundaryError("conflict", "The source changed before publication.")
-            if local_path(destination_name, output=True)[1] != destination:
-                raise BoundaryError("conflict", "The destination path changed before publication.")
-            os.link(staged, destination)
+            with _publish_lock:
+                check_destination()
+                if monotonic() >= deadline:
+                    raise BoundaryError("limit_exceeded", "The request expired before publication.")
+                if replace:
+                    os.replace(staged, destination)
+                else:
+                    os.link(staged, destination)
     except FileExistsError as exc:
         raise BoundaryError("conflict", "The destination already exists.") from exc
     except OSError as exc:
@@ -382,6 +414,14 @@ def write_derivative(
 LAYOUT_TAGS = {
     "StripOffsets", "TileOffsets", "ThumbnailOffset", "PreviewImageStart",
     "OtherImageStart", "JpgFromRawStart", "MediaDataOffset", "WebP_Flags", "HandlerType",
+}
+IFD0_DEFAULTS = {
+    ("IFD0", "ResolutionUnit"): [1], ("IFD0", "XResolution"): [1],
+    ("IFD0", "YResolution"): [1], ("IFD0", "YCbCrPositioning"): [1],
+}
+EXIF_IFD_DEFAULTS = {
+    ("ExifIFD", "ColorSpace"): [65535], ("ExifIFD", "ComponentsConfiguration"): ["1 2 3 0"],
+    ("ExifIFD", "ExifVersion"): ["0232"], ("ExifIFD", "FlashpixVersion"): ["0100"],
 }
 
 
@@ -456,26 +496,43 @@ def reporting_patch(source, values, targets, verify, edit):
     return targets, verify_and_report, edit, {"targets": list(targets), "before": before}
 
 
-def copy_plan(donor: Path, fields: list[WriteField]):
-    donor_format = format_for(donor)
-    if donor_format not in READ_TAGS:
-        raise BoundaryError("unsupported_format", "The donor format has no verified copy mapping.")
-    if any(field not in READ_TAGS[donor_format] for field in fields):
-        raise BoundaryError("unsupported_field", "A field is unavailable on the donor format.")
-
+def copy_plan(donor_name: str, donor: Path, fields: list[WriteField]):
     def prepare(source: Path, file_format: str):
-        if file_format not in WRITE_TARGETS:
-            raise BoundaryError("unsupported_format", "The format has no verified write mapping.")
-        data = read_fields(donor, fields)["fields"]
+        digest = file_digest(donor)
+        data = read_catalog_fields(donor, fields, separate_semantic=True)["fields"]
         operations = []
         for field in fields:
-            observations = data[field]["observations"]
-            values = [item["value"] for item in observations]
-            values = [value[0] if isinstance(value, list) and len(value) == 1 else value for value in values]
-            if not values or not all(isinstance(value, str) and value == values[0] for value in values):
+            details = data[field]
+            if details["status"] == "unsupported":
+                raise BoundaryError("unsupported_field", "A selected field is unavailable on the donor format.")
+            values = set()
+            for item in details["observations"]:
+                if item["status"] != "present":
+                    continue
+                value = item["value"]
+                if isinstance(value, list):
+                    if len(value) != 1:
+                        raise BoundaryError("conflict", "A selected donor field has multiple values.")
+                    value = value[0]
+                values.update(notices(value) if field == "copyright" else text_values(value))
+            if details["status"] != "present" or len(values) != 1:
                 raise BoundaryError("conflict", "A donor field is missing, ambiguous or multi-valued.")
-            operations.append(SetOperation(op="set", field=field, value=clean_text(values[0])))
-        return patch_plan(patch_values(operations))(source, file_format)
+            operations.append(SetOperation(op="set", field=field, value=clean_text(next(iter(values)))))
+        arguments, verify, edit, details = patch_plan(patch_values(operations))(source, file_format)
+
+        def check_donor():
+            if local_path(donor_name)[1] != donor or file_digest(donor) != digest:
+                raise BoundaryError("conflict", "The donor changed during the copy.")
+
+        def verify_copy(staged):
+            result = verify(staged)
+            check_donor()
+            return result
+
+        check_donor()
+        return {"patch": arguments, "donor": donor_name, "donor_sha256": digest}, verify_copy, edit, {
+            **details, "donor_sha256": digest,
+        }
 
     return prepare
 
@@ -488,14 +545,29 @@ def jpeg_only(file_format: str) -> None:
 def strip_plan(source: Path, file_format: str):
     jpeg_only(file_format)
     selectors = ("GPS:all", *GPS, *SERIALS)
-    query(source, file_format, selectors)
+    before = query(source, file_format, ("all", *selectors))
+    checked = preserved_native(before, selectors)
 
     def verify(staged: Path):
-        result = query(staged, file_format, selectors)
+        result = query(staged, file_format, ("all", *selectors))
         if any(matches(key, tag) for key in result for tag in selectors):
             raise BoundaryError("readback_mismatch", "A selected metadata tag remains after removal.")
+        unchanged = preserved_native(result, selectors)
+        expected = checked.copy()
+        # ExifTool drops an EXIF directory when only its default fields remain.
+        groups = {group for group, _ in unchanged}
+        for key, value in (IFD0_DEFAULTS | EXIF_IFD_DEFAULTS).items():
+            if key[0] not in groups and expected.get(key) == value:
+                del expected[key]
+        if unchanged != expected:
+            raise BoundaryError("readback_mismatch", "An unselected native tag changed.")
+        return {"remaining_selected_tags": []}
 
-    return [f"-{tag}=" for tag in selectors], verify
+    details = {
+        "checked_tags": list(selectors),
+        "coverage": "Limited to the declared JPEG tags. Other tags and embedded data may identify the source.",
+    }
+    return [f"-{tag}=" for tag in selectors], verify, None, details
 
 
 def gps_plan(latitude: float, longitude: float, altitude: float | None):
@@ -505,26 +577,39 @@ def gps_plan(latitude: float, longitude: float, altitude: float | None):
             "GPS:GPSLatitude", "GPS:GPSLatitudeRef", "GPS:GPSLongitude", "GPS:GPSLongitudeRef",
             "GPS:GPSAltitude", "GPS:GPSAltitudeRef",
         )
-        before = query(source, file_format, tags)
+        before = query(source, file_format, ("all", *tags))
         expected = {
             tags[0]: abs(latitude), tags[1]: "S" if latitude < 0 else "N",
             tags[2]: abs(longitude), tags[3]: "W" if longitude < 0 else "E",
         }
         if altitude is not None:
             expected.update({tags[4]: abs(altitude), tags[5]: int(altitude < 0)})
+        checked = preserved_native(before, tuple(expected))
 
         def verify(staged: Path):
-            after = query(staged, file_format, tags)
+            after = query(staged, file_format, ("all", *tags))
+            unchanged = preserved_native(after, tuple(expected))
+            # ExifTool adds mandatory EXIF defaults when it creates these groups.
+            defaults = {**IFD0_DEFAULTS, ("GPS", "GPSVersionID"): ["2 3 0 0"]}
+            for key, value in defaults.items():
+                if key not in checked and unchanged.get(key) == value:
+                    del unchanged[key]
+            if unchanged != checked:
+                raise BoundaryError("readback_mismatch", "An unselected native tag changed.")
             for tag in tags:
-                actual = next((item for key, item in after.items() if matches(key, tag)), None)
-                original = next((item for key, item in before.items() if matches(key, tag)), None)
-                value = expected.get(tag, original)
+                if tag not in expected:
+                    continue
+                values = [item for key, item in after.items() if matches(key, tag)]
+                if len(values) != 1:
+                    raise BoundaryError("readback_mismatch", "The GPS tag does not have one verified value.")
+                actual, value = values[0], expected[tag]
                 if isinstance(value, float) and isinstance(actual, (int, float)):
                     tolerance = 0.01 if tag == tags[4] else 0.000001
                     if abs(actual - value) <= tolerance:
                         continue
                 if actual != value:
                     raise BoundaryError("readback_mismatch", "The GPS tags did not match read-back.")
+            return {"verified_tags": list(expected)}
 
         args = [f"-{tag}{'#' if tag == tags[5] else ''}={value}" for tag, value in expected.items()]
         return args, verify

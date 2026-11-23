@@ -16,6 +16,10 @@ from mcp_tools.boundary import (
     local_path, response_within_limit, run_command,
 )
 from mcp_tools.documents import DOCUMENT_KEYS, read_document
+from mcp_tools.expanded import (
+    InconsistentField, Manifest, Offset, SensitiveField, metadata_manifest, normalize_capture_plan,
+    read_inconsistencies, sensitive_report,
+)
 from mcp_tools.workflows import ScanDepth, audit, compare, export_csv, field_status, scan
 from mcp_tools.native import (
     DEFAULT_FIELDS, FieldName, PreviewToken, SetOperation, Text, WriteField,
@@ -50,6 +54,8 @@ LineNumber = Annotated[int, Field(ge=1, le=2_147_483_647)]
 Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
 Altitude = Annotated[float, Field(ge=-500, le=10_000, allow_inf_nan=False)]
+InconsistentFields = Annotated[list[InconsistentField], Field(min_length=1, max_length=4)]
+SensitiveFields = Annotated[list[SensitiveField], Field(min_length=1, max_length=2)]
 
 
 def _run_readonly_command(arguments: list[str]) -> tuple[int | None, str, str, str | None]:
@@ -498,12 +504,23 @@ def set_description(
 def copy_metadata(
     donor: PathInput, source: PathInput, destination: PathInput, fields: WriteFields,
     preview: bool = True, expected_preview: PreviewToken | None = None,
+    overwrite: Literal["reject", "replace_expected"] = "reject",
+    expected_destination_sha256: PreviewToken | None = None,
 ) -> dict[str, Any]:
-    """Copy selected unambiguous canonical fields to a new derivative."""
+    """Copy selected unambiguous canonical fields to a verified derivative."""
     try:
         check_selection(fields, 4)
+        replace = overwrite == "replace_expected"
+        if replace != (expected_destination_sha256 is not None):
+            raise BoundaryError("invalid_argument", "Replacement requires an expected destination digest.")
         _, donor_path = local_path(donor)
-        return write_derivative(source, destination, preview, expected_preview, copy_plan(donor_path, fields))
+        _, output = local_path(destination, output=True, allow_existing=replace)
+        if output == donor_path:
+            raise BoundaryError("conflict", "The destination must differ from the donor.")
+        return write_derivative(
+            source, destination, preview, expected_preview, copy_plan(donor, donor_path, fields),
+            expected_destination_sha256=expected_destination_sha256,
+        )
     except BoundaryError as exc:
         return exc.result()
 
@@ -533,6 +550,79 @@ def strip_metadata(
     """Remove the declared location and serial tags from a new JPEG."""
     try:
         return write_derivative(source, destination, preview, expected_preview, strip_plan)
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def find_inconsistent_metadata(
+    directory: PathInput, depth: ScanDepth = 0, fields: InconsistentFields | None = None,
+) -> dict[str, Any]:
+    """Find disagreements among checked metadata sources and flag ambiguous dates."""
+    try:
+        selected = fields if fields is not None else ["copyright", "creator", "date", "capture_date"]
+        check_selection(selected, 4)
+        report, _ = scan(directory, depth, selected, read_inconsistencies)
+        return response_within_limit(audit(report, selected))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def audit_sensitive_metadata(
+    directory: PathInput, depth: ScanDepth = 0, fields: SensitiveFields | None = None,
+    include_values: bool = False,
+) -> dict[str, Any]:
+    """Audit the declared location and device tags. Return presence by default."""
+    try:
+        selected = fields if fields is not None else ["location", "device_identifier"]
+        check_selection(selected, 2)
+        return response_within_limit(audit(sensitive_report(directory, depth, selected, include_values), selected))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def normalize_metadata_dates(
+    source: PathInput, destination: PathInput, source_offset: Offset | None = None,
+    target_timezone: Literal["UTC"] = "UTC",
+    preview: bool = True, expected_preview: PreviewToken | None = None,
+) -> dict[str, Any]:
+    """Convert a JPEG capture timestamp to UTC and preserve fractional seconds."""
+    try:
+        return write_derivative(
+            source, destination, preview, expected_preview, normalize_capture_plan(source_offset),
+        )
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def apply_metadata_manifest(records: Manifest, preview: bool = True) -> dict[str, Any]:
+    """Preview or apply an ordered batch of verified metadata patches."""
+    try:
+        return response_within_limit(metadata_manifest(records, preview))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+def inventory_document_metadata(
+    directory: PathInput, depth: ScanDepth = 0, fields: DocumentFields | None = None,
+) -> dict[str, Any]:
+    """Inventory selected semantic fields in Markdown and HTML documents."""
+    try:
+        selected = fields if fields is not None else list(DOCUMENT_KEYS)
+        check_selection(selected, 7)
+
+        def read(path, requested):
+            reader = _READERS.get(path.suffix.lower())
+            if reader is None:
+                raise BoundaryError("unsupported_format", "The extension has no verified document reader.")
+            return read_document(path, reader, requested, run_command)
+
+        report, _ = scan(directory, depth, selected, read)
+        return response_within_limit(audit(report, selected))
     except BoundaryError as exc:
         return exc.result()
 
