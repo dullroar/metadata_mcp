@@ -1,0 +1,115 @@
+---
+gist: "Read when: choosing a metadata tool, checking its inputs and limits, or migrating an older call."
+---
+
+# Tool reference
+
+Each row shows one MCP tool and its JSON arguments. Paths and values in the
+examples are synthetic. Give the copy example a donor with a title and notice.
+Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` to get the schema for your server.
+
+## Shared inputs and results
+
+- Use local paths relative to `METADATA_INPUT_ROOT` for inputs and to
+  `METADATA_OUTPUT_ROOT` for destinations. Each root defaults to the server's
+  working directory. Use forward slashes. Paths are limited to 1,024 UTF-8
+  bytes. The server rejects absolute paths, globs, native option syntax,
+  parent traversal, and symlinks that escape the root. The destination parent
+  must exist.
+- A scan takes a `directory` and optional `depth` from 0 to 2. At depth 0 it
+  scans files directly in the directory. It returns results in path order.
+  It visits up to 500 entries and processes up to 100 files and 256 MiB per
+  scan. Check `limits` and `unprocessed` for incomplete coverage.
+- General metadata selections take 1 to 8 distinct `fields`. The default is
+  `copyright`, `creator`, `description`, and `title`. Other choices are
+  `subject`, `date`, `capture_date`, `language`, `keywords`, `camera_model`,
+  `width`, `height`, `duration`, `page_count`, `location`, and
+  `device_identifier`. Field support depends on format. Ordinary reads
+  report presence only for location and device identifiers.
+- Document selections take 1 to 7 distinct `fields`. The default is all seven
+  fields, `title`, `creator`, `date`, `language`, `description`, `copyright`,
+  and `keywords`. The Pandoc readers are `markdown` for `.md` and
+  `.markdown` and `html` for `.html`, `.htm`, and `.xhtml`.
+- The file size limit is 64 MiB. Pandoc input has a 2 MiB limit. Requests
+  have a 60-second deadline. Native commands have a five-second deadline,
+  a 1 MiB output limit, and a shared concurrency limit of two. Structured
+  responses have a 128 KiB limit. A field allows up to 16 observations
+  and each encoded value allows up to 1,024 bytes.
+- An observation can identify the backend, native group and field, original
+  type, and value. Check errors by `code`, including `invalid_argument`,
+  `unsupported_format`, `unsupported_field`, `unreadable`,
+  `backend_unavailable`, `native_failure`, `limit_exceeded`,
+  `readback_mismatch`, and `conflict`. A successful scan can contain
+  per-file errors or incomplete field coverage.
+
+## Inspect and read
+
+| Tool | Use this when and example arguments | Defaults, result, and compatibility |
+| --- | --- | --- |
+| `inspect_file` | Get file type and Git context before choosing a metadata reader. `{"path":"original.png"}` | Takes an exact file or directory. Returns path, filesystem, content type, and Git sections. Missing files and unavailable probes can have separate section statuses. Blame is off by default. To request it, supply both `blame_start_line` and `blame_end_line` as positive inclusive bounds covering at most 100 lines. Invalid bounds return `invalid_argument`. |
+| `read_metadata` | Check selected camera or container fields. `{"path":"sample.jpg","fields":["copyright","camera_model"]}` | Takes one file and the general field selection. Returns format, per-field status, and observations. Uses ExifTool for mapped native fields, Mutagen for supported audio, and Pandoc for Markdown. HTML reads use native fields. Unknown formats return `unsupported_format`. DOCX returns `backend_unavailable` because the supported image lacks the Archive::Zip decoder. |
+| `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
+| `version` | Identify the server before reporting a result. `{}` | Takes no arguments. Returns the server version string. The tool rejects extra arguments. |
+
+## Scan, compare, and export
+
+| Tool | Use this when and example arguments | Defaults, result, and compatibility |
+| --- | --- | --- |
+| `find_missing_metadata` | Find files without a non-empty copyright notice. `{"directory":"exports","depth":1}` | Uses the scan limits and checks copyright only. Returns ordered file results and `paths_by_status`. Use the `missing` bucket after checking coverage. A conflict between notices still counts as presence. Unsupported, unreadable, and incomplete cases have distinct statuses. Bare URLs alone do not count as notice text. A notice supplies metadata evidence only. |
+| `audit_metadata` | Count which files have a notice and creator. `{"directory":"exports","fields":["copyright","creator"]}` | Uses the scan and general field defaults. Returns ordered results and counts by field and format. Unsupported fields and incomplete coverage retain distinct statuses. |
+| `compare_metadata` | Compare the selected fields in an original and an export. `{"left":"sample.jpg","right":"exports/blank.jpg","fields":["copyright"]}` | Takes two exact paths and the general field selection. Returns canonical and native differences with provenance. Reports the ignored system timestamps, tool-generated fields, and container offsets. An unreadable input stops the comparison. |
+| `export_metadata_csv` | Prepare a worksheet for reviewing notices. `{"directory":"exports","destination":"review.csv","fields":["copyright"]}` | Uses the scan and general field defaults and the preview flow below. Requires a new `.csv` destination. Returns its path, file count, and byte count. The UTF-8 CSV includes path, format, field, status, backend, native group, native field, original type, and value in that order. Spreadsheet formula triggers in text receive a leading apostrophe. The export refuses a scan that hits a scan limit, a stale preview, or a collision. Output is limited to 1 MiB. |
+| `find_inconsistent_metadata` | Check whether multiple sources agree on an owner or capture date. `{"directory":"exports","fields":["creator","capture_date"]}` | Uses scan defaults. Select 1 to 4 distinct fields from `copyright`, `creator`, `date`, and `capture_date`. Defaults to all four. Returns file and format counts and preserves separate source observations. It compares dates with explicit offsets as UTC instants. Dates without enough offset information are `ambiguous`. |
+| `audit_sensitive_metadata` | Check supported images for location or device identifiers. `{"directory":"exports","fields":["device_identifier"]}` | Uses scan defaults. Select either or both of `location` and `device_identifier`. Both are checked by default. Returns presence, counts, and coverage for mapped JPEG, TIFF, PNG, and WebP tags. `include_values` defaults to `false`. Other formats can return `unsupported`, and coverage applies only to the mapped tags. |
+| `inventory_document_metadata` | Build a list of document titles and notices. `{"directory":"docs","depth":1,"fields":["title","copyright"]}` | Uses scan and document field defaults. Returns scalar and list attributes and each supported file's reader, plus field and format counts. Reports files beyond the Markdown and HTML reader scope as `unsupported`. |
+
+## Preview and apply
+
+Preview is the default for writes and CSV export. Review the result and submit
+the same arguments with `preview: false` and `expected_preview` set to the
+returned `preview_token` (64 lowercase hexadecimal characters). For a manifest, put each token on its own record.
+The apply request checks the preview against current inputs. A stale preview
+returns `conflict`. Generate a fresh preview after any input change.
+
+A metadata write requires a source and a separate destination of the same
+format. It stages the derivative, re-reads the result, and publishes only
+after verification. A destination collision returns `conflict` by default.
+With the explicit replacement option for `copy_metadata`, the server also
+checks the approved destination digest. The source stays intact.
+
+Patch operations use `{"op":"set","field":"title","value":"Sample title"}`.
+Use 1 to 4 operations, one per field, from `copyright`, `creator`,
+`description`, and `title`. Values are trimmed, non-empty strings without
+control characters. The description limit is 1,024 UTF-8 bytes. The other
+three fields allow up to 256 bytes.
+
+The four patch fields have mappings for JPEG, TIFF, PNG, WebP, PDF, MP4,
+MP3, Ogg Vorbis, Ogg Opus, and FLAC in the supported layouts. Text edits
+cover a unique existing copyright scalar in simple Markdown front matter
+or a unique existing matching HTML meta tag in a valid UTF-8 head. PDF
+metadata writes are incremental. See the [backend matrix](backend-notes.md#format-and-field-matrix)
+for field sources and limitations.
+
+| Tool | Use this when and example arguments | Defaults, result, and compatibility |
+| --- | --- | --- |
+| `write_metadata` | Apply a structured patch to a derivative. `{"source":"sample.jpg","destination":"title.jpg","operations":[{"op":"set","field":"title","value":"Sample title"}]}` | Uses the patch and preview rules above. Successful apply returns verified field observations. Duplicate operations return `invalid_argument`. A field without a write mapping returns `unsupported_field`. |
+| `set_copyright` | Add a sample rights notice to a derivative. `{"source":"original.png","destination":"review.png","copyright":"Sample notice"}` | Uses the patch rules for `copyright`. Preview identifies the write target. Apply returns verified observations and can report conflicts with other mapped sources. Unsupported or ambiguous text layouts can fail before publication. |
+| `set_author` | Set the creator on an audio derivative. `{"source":"tone.mp3","destination":"review.mp3","author":"Sample creator"}` | Uses the patch rules for `creator`. Apply returns verified creator observations. For Markdown and HTML, the creator write returns `unsupported_field`. |
+| `set_description` | Set a caption on a photo derivative. `{"source":"original.png","destination":"caption.png","description":"Sample caption"}` | Uses the patch rules for `description`. Apply returns verified description observations. For Markdown and HTML, the description write returns `unsupported_field`. |
+| `copy_metadata` | Transfer a title and notice from one asset to another. `{"donor":"sample.jpg","source":"image.webp","destination":"review.webp","fields":["title","copyright"]}` | Requires 1 to 4 distinct patch fields. Returns the donor digest and the planned or verified patch. A missing, conflicting, or multi-valued donor field can return `conflict`. `overwrite` defaults to `reject`. To replace a derivative, use `replace_expected` with its `expected_destination_sha256` as a 64-character lowercase hexadecimal digest. |
+| `set_gps` | Write coordinates to a JPEG derivative. `{"source":"sample.jpg","destination":"geo.jpg","latitude":1.25,"longitude":-2.5,"altitude":3.5}` | Uses signed degrees from -90 to 90 latitude and -180 to 180 longitude. Optional signed altitude is in metres from -500 to 10,000. Omit altitude to preserve existing altitude. Apply returns verified tags. JPEG is the supported format. |
+| `strip_metadata` | Remove the declared location and serial tags from a sharing derivative. `{"source":"sample.jpg","destination":"share.jpg","profile":"photo_location_and_serials"}` | The stated profile is required and applies to JPEG only. Returns checked tags and verifies their removal. Other tags and embedded payloads can still carry identifying information. PDF and other formats return `unsupported_format`. |
+| `normalize_metadata_dates` | Convert a JPEG EXIF capture timestamp to UTC. `{"source":"sample.jpg","destination":"utc.jpg","source_offset":"+02:00"}` | `target_timezone` defaults to `UTC`, the only supported value. Use the embedded offset or supply `source_offset` with minute precision from `-14:00` to `+14:00`. Apply preserves fractional seconds and reports original and normalized values. Missing offset information, `-00:00`, or offsets that disagree can stop the write. |
+| `apply_metadata_manifest` | Preview a batch of patches before applying each approved change. `{"records":[{"source":"sample.jpg","destination":"title.jpg","operations":[{"op":"set","field":"title","value":"Sample title"}]}]}` | Takes 1 to 25 records and up to 256 MiB total input. Each record has a source, destination, and patch operations. Apply requires `expected_preview` on each record. Duplicate destinations return `conflict`. Returns results in input order and counts. Each write has its own verification and outcome. A partial result can be `incomplete`. |
+
+## Migrate older calls
+
+| Older call or argument | Current route |
+| --- | --- |
+| `help()` | Use MCP `tools/list` for live methods and schemas. |
+| `exiftool_passthrough(arguments=...)` | Use `read_metadata` with canonical fields, a typed write tool, or a bounded scan. Report any missing workflow with the format, field, and expected result. |
+| A glob, an absolute path, or `recursive=true` | Use exact root-relative paths, a directory scan with bounded `depth`, or an explicit `apply_metadata_manifest` for supported batch patches. |
+| An all-tag read or `include_full_metadata=true` | Select bounded fields in `read_metadata` or `read_document_attributes`. For document reads, omit `source_format` to infer a supported reader. |
+| An in-place edit, arbitrary `tags`, or `copy_metadata(source, dest, only)` | Preview a new derivative. Pass explicit `source` and `destination` and use structured `operations` for a general patch. A copy uses `donor` for the metadata origin, `source` for the asset to edit, and `fields` for the canonical selection. |
+| `set_gps` with coordinate or altitude reference flags | Pass signed numbers. Negative coordinates mean south or west. Negative altitude means below sea level. |
+| Unrestricted stripping | Use `strip_metadata` with the JPEG profile to remove the specified classes and verify their absence. |
