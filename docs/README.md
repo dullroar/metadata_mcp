@@ -11,5 +11,7 @@ This folder holds design notes, references, and guides.
   Read when: choosing metadata field mappings, rights audit coverage, or safe backend operations for sharpen-mcp.
 * [design/README.md](./design/README.md).
   Read when: changing the repository's design, boundaries or dependencies, or before simplifying a deliberate seam.
+* [tool-reference.md](./tool-reference.md).
+  Read when: choosing a metadata tool, checking its inputs and limits, or migrating an older call.
 
 <!-- END GENERATED CONTEXT INDEX -->
