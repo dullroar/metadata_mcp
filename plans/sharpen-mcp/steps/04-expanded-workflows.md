@@ -1,6 +1,6 @@
 ---
 id: 04-expanded-workflows
-status: pending
+status: done
 depends_on: [03-core-workflows]
 touches:
   - server.py
@@ -14,7 +14,9 @@ touches:
 lane: none
 requirements: [R4]
 gate: bash scripts/test_docker.sh && python3 scripts/check_context.py && git diff --check
-evidence: ""
+evidence: gate passed 2026-11-23 (driver-verified)
+claimed_by: codex cli-default
+claimed_at: "2026-11-23T13:38:04Z"
 ---
 
 # Deliver the expanded workflows
