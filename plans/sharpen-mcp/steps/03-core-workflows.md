@@ -1,6 +1,6 @@
 ---
 id: 03-core-workflows
-status: pending
+status: done
 depends_on: [02-tool-boundary]
 touches:
   - server.py
@@ -13,7 +13,9 @@ touches:
 lane: none
 requirements: [R3]
 gate: bash scripts/test_docker.sh && python3 scripts/check_context.py && git diff --check
-evidence: ""
+evidence: gate passed 2026-11-23 (driver-verified)
+claimed_by: codex cli-default
+claimed_at: "2026-11-23T03:47:23Z"
 ---
 
 # Deliver the core workflows
