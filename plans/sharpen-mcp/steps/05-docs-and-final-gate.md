@@ -1,6 +1,6 @@
 ---
 id: 05-docs-and-final-gate
-status: pending
+status: done
 depends_on: [04-expanded-workflows]
 touches:
   - README.md
@@ -11,7 +11,9 @@ touches:
 lane: none
 requirements: [R5]
 gate: test -s docs/tool-reference.md && bash scripts/test_docker.sh && python3 scripts/check_context.py && git diff --check
-evidence: ""
+evidence: gate passed 2026-11-23 (driver-verified)
+claimed_by: codex cli-default
+claimed_at: "2026-11-23T13:43:35Z"
 ---
 
 # Write the user guide and run the full gate
