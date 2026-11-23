@@ -9,7 +9,9 @@ touches:
 lane: none
 requirements: [R1]
 gate: test -s docs/backend-notes.md && python3 scripts/check_context.py && git diff --check
-evidence: "Backend matrix and catalog defaults recorded in docs/backend-notes.md. Native Docker probes and decoded content comparisons passed. Step gate passed."
+evidence: gate passed 2026-11-23 (driver-verified)
+claimed_by: codex cli-default
+claimed_at: "2026-11-23T03:25:54Z"
 ---
 
 # Verify the backend capabilities
