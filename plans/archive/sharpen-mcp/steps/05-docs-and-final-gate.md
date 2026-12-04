@@ -1,6 +1,6 @@
 ---
 id: 05-docs-and-final-gate
-status: pending
+status: done
 depends_on: [04-expanded-workflows]
 touches:
   - README.md
@@ -11,7 +11,9 @@ touches:
 lane: none
 requirements: [R5]
 gate: test -s docs/tool-reference.md && bash scripts/test_docker.sh && python3 scripts/check_context.py && git diff --check
-evidence: ""
+evidence: gate passed 2026-11-23 (driver-verified)
+claimed_by: codex cli-default
+claimed_at: "2026-11-23T13:43:35Z"
 ---
 
 # Write the user guide and run the full gate
@@ -26,4 +28,27 @@ Explain when to prefer this server for its domain. Show how typed repeatable ope
 
 ## Resume notes
 
-Pending.
+- The README gives three copy-ready requests, including the folder copyright
+  scan. It includes the consuming-project rule and stdio and Docker commands.
+- The tool reference covers all live methods, shared limits, expected errors,
+  and typed replacements for older calls. The root agent contract points to
+  the current tool reference.
+- The driver can rerun the unchanged gate and mark the step done.
+
+## Verification
+
+- Date in UTC: 2026-11-23.
+- Gate command:
+
+  ```bash
+  test -s docs/tool-reference.md && bash scripts/test_docker.sh && python3 scripts/check_context.py && git diff --check
+  ```
+
+- The gate passed. Docker ran 24 unit tests and the MCP stdio smoke test.
+  The smoke test verified discovery, rejection, core and expanded
+  workflows, and native read-back. The Docker and host context checks
+  passed. The whitespace check passed.
+- The Docker build used ExifTool 12.76, Pandoc 3.1.3, Mutagen 1.48.1,
+  and MCP SDK 1.30.0. A separate Docker stdio check matched 20 live tool
+  schemas to the guide and validated all 23 documented requests against
+  those schemas.
