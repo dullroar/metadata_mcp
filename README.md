@@ -48,7 +48,8 @@ configured input or output directory. Use synthetic files for these examples.
 Use Python 3.10 or later. Install ExifTool and Pandoc on `PATH` for their
 respective formats. Install Git for repository context and a libmagic-backed
 `file` command for content detection. Set up the Python environment from the
-checkout root.
+checkout root. The requirements select MCP SDK 1.x for the FastMCP API. The
+Docker build uses the same requirements file.
 
 ```bash
 python3 -m venv .venv
