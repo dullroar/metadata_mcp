@@ -1,9 +1,15 @@
 ---
-gist: "Read when: adding a file format, changing which engine reads a format, or extending the ExifTool passthrough."
+gist: "Read when: adding a file format, changing which engine reads a format, or extending the canonical field catalog."
 ---
 
 # Format-specific engine routing
 
-**Decision.** Responsibilities are explicit: ExifTool handles embedded/container metadata; mutagen handles audio tags; Pandoc reads semantic metadata from text-centric documents; small in-process handlers cover simple text formats. A direct ExifTool passthrough is kept for capabilities that should not be re-expressed as a growing Python API, and glob inputs are supported at the server boundary so agents can batch in one call.
+**Decision.** ExifTool handles embedded metadata. Mutagen handles audio tags.
+Pandoc reads semantics from text documents. Small in-process handlers cover
+simple text formats. Tools accept canonical fields and fixed operations. Use
+bounded directory scans or explicit manifests for batches. Do not expose
+arbitrary ExifTool arguments through MCP.
 
-**Boundary.** An orchestration boundary over local tools, not a universal metadata parser.
+**Boundary.** The server coordinates local tools. It does not provide a
+universal metadata parser. See the [tool reference](../tool-reference.md) for
+supported formats, fields, and operations.

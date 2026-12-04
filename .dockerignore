@@ -8,6 +8,7 @@
 !requirements.txt
 !controls.toml
 !server.py
+!mcp_tools/**
 !docs/**
 !memory/**
 !plans/**

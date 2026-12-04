@@ -1,6 +1,6 @@
 ---
 id: 02-tool-boundary
-status: pending
+status: done
 depends_on: [01-backend-evidence]
 touches:
   - server.py
@@ -16,7 +16,9 @@ touches:
 lane: none
 requirements: [R2]
 gate: test -s tests/test_tool_contract.py && bash scripts/test_docker.sh && python3 scripts/check_context.py && git diff --check
-evidence: ""
+evidence: gate passed 2026-11-23 (driver-verified)
+claimed_by: codex cli-default
+claimed_at: "2026-11-23T03:36:03Z"
 ---
 
 # Enforce the FastMCP tool boundary
@@ -35,4 +37,16 @@ Put contract tests in `tests/test_tool_contract.py` and ensure the Docker test e
 
 ## Resume notes
 
-Pending.
+- The MCP schemas reject extra fields, raw selectors and unsupported reader
+  variants. The server uses root-relative paths. Set `METADATA_INPUT_ROOT`
+  and `METADATA_OUTPUT_ROOT` to select separate roots. Each defaults to the
+  server working directory.
+- Writes stage a new derivative and verify native read-back before publication.
+  Preview tokens bind apply requests to the source digest and planned edit.
+  The destination must be new.
+- The Docker smoke test checks unchanged decoded PNG pixels and dimensions.
+  It also checks signed JPEG GPS read-back and scoped removal, including
+  removal from an image with no matching tags.
+- The core and expanded steps retain the remaining format coverage and batch
+  workflows. This step enables the verified ExifTool derivative mappings and
+  the Markdown and HTML semantic readers.

@@ -12,7 +12,7 @@ WORKDIR /work
 COPY requirements.txt .
 # server.py uses the FastMCP API from MCP 1.x.
 RUN python3 -m venv /opt/venv \
-    && python3 -m pip install --no-cache-dir -r requirements.txt 'mcp<2' \
+    && python3 -m pip install --no-cache-dir -r requirements.txt \
     && useradd --create-home --shell /bin/bash dev
 
 COPY . .
