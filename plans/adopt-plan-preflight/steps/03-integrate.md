@@ -27,3 +27,5 @@ evidence: ""
 ## Resume notes
 
 (none)
+
+Evidence: added a `Check all plans before they run` step to the `check` job in `context.yml` (no new actions, existing steps kept). Wrote `docs/plan-preflight.md` and refreshed the index in `docs/README.md`. The index refresh changed no line endings. The gate passed.
