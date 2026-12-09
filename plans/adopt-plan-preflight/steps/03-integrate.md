@@ -1,6 +1,6 @@
 ---
 id: 03-integrate
-status: pending
+status: done
 depends_on: [02-install]
 touches:
   - .github/workflows/context.yml
@@ -11,9 +11,9 @@ touches:
 lane: none
 requirements: [R1]
 gate: python3 plans/adopt-plan-preflight/tools/child.py check-integrate && python3 scripts/check_context.py
-claimed_by: ""
-claimed_at: ""
-evidence: ""
+claimed_by: claude cli-default
+claimed_at: "2026-12-09T14:27:35Z"
+evidence: gate passed 2026-12-09 (driver-verified)
 ---
 
 # Run the checker in CI
@@ -27,3 +27,5 @@ evidence: ""
 ## Resume notes
 
 (none)
+
+Evidence: added a `Check all plans before they run` step to the `check` job in `context.yml` (no new actions, existing steps kept). Wrote `docs/plan-preflight.md` and refreshed the index in `docs/README.md`. The index refresh changed no line endings. The gate passed.
