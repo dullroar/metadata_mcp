@@ -1,13 +1,13 @@
 ---
 id: 01-baseline
-status: pending
+status: done
 depends_on: []
 touches:
   - "plans/test-ci-coverage/records/baseline.md"
 lane: none
 gate: "test -s plans/test-ci-coverage/records/baseline.md && python3 scripts/plan_preflight.py --all"
 requirements: [R1]
-evidence: ""
+evidence: "Exact live main 90355ae; 57 stable IDs with three native and stock Docker repeats; real stdio passes in Docker and outside sandbox. Authenticated exact check/controls/docker and ruleset 27270356. Fixture and boundary profile in records/baseline.md."
 ---
 
 # Measure the complete current gate

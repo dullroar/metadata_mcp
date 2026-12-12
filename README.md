@@ -123,3 +123,7 @@ synthetic fixture that reproduces the result.
 ## License
 
 [MIT](LICENSE)
+
+## Acknowledgement
+
+Some ideas here were taken from [Ponytail](https://github.com/DietrichGebert/ponytail) with great gratitude.
