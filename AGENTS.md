@@ -23,6 +23,12 @@ rules, and validation commands in the change.
 [repo-template]: https://github.com/dullroar/repo-template
 [ralph-looper]: https://github.com/dullroar/ralph-looper
 
+<!-- BEGIN SHARED IMPLEMENTATION RULE -->
+## Implementation rule
+
+Before planning or changing code, confirm the need and trace the callers and data. Choose a solution in this order: existing repository code, standard library or platform features, installed dependencies, then a small complete implementation. Justify each new dependency, abstraction or option with a current requirement. Remove obsolete code when the contract permits it. Preserve security, accessibility, validation, error handling, correctness and effective tests.
+<!-- END SHARED IMPLEMENTATION RULE -->
+
 ## Load context in this order
 
 1. Read this file.
@@ -65,9 +71,15 @@ historical notes.
 - Record separately whether a rule was retired, its documentation was corrected, or a known
   violation was accepted. See the [spec template](./plans/for-each-plan/spec.md#exceptions-and-retirements).
 
+## Test maintenance
+
+Load and validate shared fixture metadata once per relevant snapshot or isolated worker. Share only immutable setup. Give each test its own mutable files, repositories and environment. Preserve source and derivative separation, denial cases, preview and apply checks, backend failures, byte readback and real stdio registration. Before adding an assertion, find its existing owner and check that the input and boundary match. If you retire an assertion, map it to the retained assertion and update every affected requirement and gate link.
+
 ## Validation
 
 Run the smallest check that proves the change. Regenerate indexes with
 `python3 scripts/build_indexes.py` after changing a routed file. Use
 `python3 scripts/build_indexes.py --check` to verify the generated sections.
 Run `python3 scripts/check_context.py` for any context change.
+
+Run the full gate with `bash scripts/test_docker.sh` from the checkout root. It runs unittest discovery, the real stdio smoke and context checks. Record the exact candidate commit and any local changes with each result. Record skipped tests and their reasons separately. A skipped, missing or stale required check is not a pass. Confirm each required hosted check on the exact candidate before merge.
