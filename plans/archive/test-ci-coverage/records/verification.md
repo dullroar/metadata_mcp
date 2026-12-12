@@ -24,10 +24,6 @@ A separate native harness ran complete discovery on both clean checkouts with Gi
 
 The local controls and preflight routes passed on both clean checkouts. Both tracked secret-guard runs reported no findings and the same seven unscanned binary inputs. The local range scan reported zero findings, allowed entries and unscanned files. The seven unscanned files remain a coverage limit for the tracked scan.
 
-## Hosted evidence pending
-
-Hosted evidence for the exact PR head is an operator verification and must be checked before completion or merge.
-
 ## Hosted implementation candidate
 
 [PR #15](https://github.com/dullroar/metadata_mcp/pull/15) had base `90355aea43ff6f7c7f994c9fc187bb5cc81d6231`, implementation head `7fc6e3f3dc1572d2f56a1986fced0b03aaed28f2` and synthetic candidate `58cc8ef54a1e7157523abac90e4b1822ea8e9f7d`. The candidate had the recorded base and head parents and its tree matched the head tree.
