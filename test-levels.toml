@@ -1,0 +1,53 @@
+schema_version = 1
+
+# Host checks that need no Docker. The audit measured under one second for all three.
+[levels.regression]
+commands = [
+  "python3 scripts/check_context.py",
+  "python3 scripts/secret_guard.py --tracked",
+  "python3 scripts/plan_preflight.py --all",
+]
+timeout_minutes = 10
+
+# The commands of the hosted workflow. The Docker suite builds an image and uses the daemon of the host.
+# The audit median is 27.9 seconds. The limit is three times that, rounded up.
+[levels.full]
+commands = [
+  "python3 scripts/secret_guard.py --tracked",
+  "python3 scripts/check_context.py",
+  "python3 scripts/plan_preflight.py --all",
+  "bash scripts/test_docker.sh",
+]
+timeout_minutes = 84
+exclusive = true
+ids = "unittest-verbose"
+ci_workflow = ".github/workflows/context.yml"
+ci_only = ["python3 scripts/secret_guard.py --range"]
+
+[[escalate]]
+reason = "shared fixtures"
+paths = ["tests/fixtures/**"]
+level = "full"
+compare_ids = true
+
+[[escalate]]
+reason = "test discovery and the Docker suite command"
+paths = ["scripts/test_docker.sh"]
+level = "full"
+compare_ids = true
+
+[[escalate]]
+reason = "files that build the test image"
+paths = ["Dockerfile", ".dockerignore", "requirements.txt"]
+level = "full"
+
+[[escalate]]
+reason = "security controls and the hosted workflow"
+paths = [
+  "controls.toml",
+  "scripts/controls-requirements.txt",
+  "scripts/secret_guard.py",
+  "scripts/check_context.py",
+  ".github/workflows/**",
+]
+level = "full"

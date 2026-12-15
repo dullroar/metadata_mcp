@@ -1,6 +1,6 @@
 ---
 id: f02-declare
-status: pending
+status: done
 depends_on: [f01-audit]
 touches:
   - test-levels.toml
@@ -12,9 +12,9 @@ touches:
 lane: none
 requirements: [R2]
 gate: test -s test-levels.toml && python3 tests/test_levels_parity.py && grep -q '^exclusive = true' test-levels.toml && grep -q '^result: pass$' plans/test-levels/records/audit.md && grep -q '^ids-equal: yes$' plans/test-levels/records/audit.md && grep -q '^validator: ok$' plans/test-levels/records/declare.md && grep -q '^full-level: passed$' plans/test-levels/records/declare.md && (grep -q '^ids-equal-to-audit: yes$' plans/test-levels/records/declare.md || (grep -q '^ids: none$' plans/test-levels/records/declare.md && grep -q '^ids-reason: .' plans/test-levels/records/declare.md)) && grep -q '^verdict: fresh$' plans/test-levels/records/declare.md && grep -Eq '^runner-commit: [0-9a-f]{40}$' plans/test-levels/records/declare.md && grep -q '^regression: ' plans/test-levels/records/declare.md && (test ! -f scripts/build_indexes.py || python3 scripts/build_indexes.py --check) && python3 scripts/plan_preflight.py plans/test-levels && (test ! -f scripts/check_context.py || python3 scripts/check_context.py) && git diff --check
-claimed_by: ""
-claimed_at: ""
-evidence: ""
+claimed_by: claude cli-default
+claimed_at: "2026-12-15T16:40:40Z"
+evidence: gate passed 2026-12-15 at tree 868a06ea1ec8 (driver-verified)
 ---
 
 # Declare the levels, fix the report if needed and check the head
@@ -57,4 +57,15 @@ If you cannot finish, write "Resume notes" below. Keep the status `in_progress`.
 
 ## Resume notes
 
-(none)
+- Revision: tests and declaration at `e1828e1`, audit record at `618c6a3`, full check on `618c6a3` (tree `bca5acf39ea1`).
+- Commands and results:
+  - `python3 tests/test_levels_parity.py`: 8 tests, OK.
+  - `python3 -I <runner>/lib/levels.py validate test-levels.toml`: `levels: ok`.
+  - `python3 -I <runner>/plans/test-scheduling/pilot/audit.py ... --suite-cmd "bash scripts/test_docker.sh"`: `audit pass`, 65 IDs in three runs, `ids-equal: yes`, median 30.4 s. The audit record is replaced.
+  - `python3 -I <runner>/lib/checkpoint.py check . test-levels <scratch>/rt/test-levels 618c6a3 --level full`: `CHECK PASSED`.
+  - `python3 -I <runner>/lib/suite_ids.py compare`: `equal: 65 IDs before, 65 IDs after`.
+  - `python3 -I <runner>/lib/evidence.py status ...`: `verdict fresh` (at `618c6a3`).
+- Report split: `report-split: no`, so `scripts/test_docker.sh` did not change. No `-v` change (unittest).
+- Regression level declared: three host checks, about 0.45 s in total.
+- Skipped: hosted CI on the exact head (not run here). Next check: open the PR and read the `context` result.
+- Risk: the Docker image does not copy `test-levels.toml` (`.dockerignore`, outside `touches`), so the parity tests skip in the container (they count in the 65 IDs). The host gate runs them.
