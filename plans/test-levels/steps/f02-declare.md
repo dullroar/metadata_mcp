@@ -57,4 +57,15 @@ If you cannot finish, write "Resume notes" below. Keep the status `in_progress`.
 
 ## Resume notes
 
-(none)
+- Revision: tests and declaration at `e1828e1`, audit record at `618c6a3`, full check on `618c6a3` (tree `bca5acf39ea1`).
+- Commands and results:
+  - `python3 tests/test_levels_parity.py`: 8 tests, OK.
+  - `python3 -I <runner>/lib/levels.py validate test-levels.toml`: `levels: ok`.
+  - `python3 -I <runner>/plans/test-scheduling/pilot/audit.py ... --suite-cmd "bash scripts/test_docker.sh"`: `audit pass`, 65 IDs in three runs, `ids-equal: yes`, median 30.4 s. The audit record is replaced.
+  - `python3 -I <runner>/lib/checkpoint.py check . test-levels <scratch>/rt/test-levels 618c6a3 --level full`: `CHECK PASSED`.
+  - `python3 -I <runner>/lib/suite_ids.py compare`: `equal: 65 IDs before, 65 IDs after`.
+  - `python3 -I <runner>/lib/evidence.py status ...`: `verdict fresh` (at `618c6a3`).
+- Report split: `report-split: no`, so `scripts/test_docker.sh` did not change. No `-v` change (unittest).
+- Regression level declared: three host checks, about 0.45 s in total.
+- Skipped: hosted CI on the exact head (not run here). Next check: open the PR and read the `context` result.
+- Risk: the Docker image does not copy `test-levels.toml` (`.dockerignore`, outside `touches`), so the parity tests skip in the container (they count in the 65 IDs). The host gate runs them.
