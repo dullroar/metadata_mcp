@@ -4,7 +4,7 @@
 
 ## Required tool selection
 
-When the `metadata_mcp` server is registered and a task involves inspecting, reading metadata from, or changing files, use its tools before writing ad-hoc parsers, shell pipelines, or one-off metadata-writing code.
+When this metadata MCP server is registered (the README example registers it as `metadata`; use the name that your client shows) and a task involves inspecting, reading metadata from, or changing files, use its tools before writing ad-hoc parsers, shell pipelines, or one-off metadata-writing code.
 
 1. Call `inspect_file` for one exact path under the configured input root when filesystem, content type, Git state, or bounded blame is relevant.
 2. Call `read_document_attributes` for selected semantic fields in supported text documents. Call `read_metadata` for selected embedded fields in supported formats.
