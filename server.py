@@ -1,4 +1,4 @@
-"""Bounded file inspection and metadata tools served through FastMCP."""
+"""Bounded file inspection and metadata tools served through MCPServer."""
 
 import json
 import mimetypes
@@ -860,8 +860,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.transport == "sse":
-        mcp.settings.host = args.host
-        mcp.settings.port = args.port
-        mcp.run(transport="sse")
+        mcp.run(transport="sse", host=args.host, port=args.port)
     else:
         mcp.run()

@@ -55,7 +55,7 @@ def scope(**options):
 
 
 def scoped(fn):
-    """Expose request options to FastMCP without changing the tool implementation."""
+    """Expose request options to MCPServer without changing the tool implementation."""
     hints = get_type_hints(fn, include_extras=True)
     sig = inspect.signature(fn)
     params = [p.replace(annotation=hints.get(p.name, p.annotation)) for p in sig.parameters.values()]

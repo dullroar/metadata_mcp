@@ -12,7 +12,8 @@ from time import monotonic
 from typing import Annotated
 
 from jsonschema import Draft202012Validator
-from mcp.server.fastmcp import FastMCP
+from mcp.server import MCPServer
+from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
 import mcp_fs_policy as fs
@@ -41,26 +42,30 @@ class BoundaryError(Exception):
         return {"status": "error", "code": self.code, "error": str(self)}
 
 
-class MetadataMCP(FastMCP):
+class MetadataMCP(MCPServer):
     async def list_tools(self):
         tools = await super().list_tools()
         for tool in tools:
-            properties = dict(tool.inputSchema["properties"])
+            properties = dict(tool.input_schema["properties"])
             for key in ("input_root", "output_root"):
                 if key in properties:
                     properties[key] = {**properties[key], "minLength": 1, "maxLength": 1024}
-            tool.inputSchema = {**tool.inputSchema, "properties": properties, "additionalProperties": False}
+            tool.input_schema = {**tool.input_schema, "properties": properties, "additionalProperties": False}
         return tools
 
-    async def call_tool(self, name, arguments):
+    async def call_tool(self, name, arguments, context=None):
         for tool in await self.list_tools():
             if tool.name == name:
-                if not Draft202012Validator(tool.inputSchema).is_valid(arguments):
-                    return BoundaryError("invalid_argument", "Arguments do not match the tool schema.").result()
+                if not Draft202012Validator(tool.input_schema).is_valid(arguments):
+                    error = BoundaryError("invalid_argument", "Arguments do not match the tool schema.").result()
+                    return CallToolResult(
+                        content=[TextContent(type="text", text=json.dumps(error))],
+                        structured_content=error,
+                    )
                 break
         deadline = _request_deadline.set(monotonic() + REQUEST_SECONDS)
         try:
-            return await super().call_tool(name, arguments)
+            return await super().call_tool(name, arguments, context)
         finally:
             _request_deadline.reset(deadline)
 
