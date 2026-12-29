@@ -13,6 +13,8 @@ from unicodedata import category
 
 from pydantic import BaseModel, ConfigDict, Field
 
+import mcp_fs_policy as fs
+
 from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, request_deadline, response_within_limit, run_command
 
 from .audio import AUDIO_FORMATS, audio_patch, read_audio
@@ -368,6 +370,7 @@ def write_derivative(
         details = prepared[3] if len(prepared) == 4 else {}
         plan = {
             "source": source_name, "destination": destination_name,
+            "resolved_paths": [str(source), str(destination)],
             "source_sha256": source_digest, "changes": arguments,
         }
         if replace:
@@ -402,7 +405,7 @@ def write_derivative(
                 if replace:
                     os.replace(staged, destination)
                 else:
-                    os.link(staged, destination)
+                    fs.publish(staged, destination)
     except FileExistsError as exc:
         raise BoundaryError("conflict", "The destination already exists.") from exc
     except OSError as exc:
@@ -530,7 +533,7 @@ def copy_plan(donor_name: str, donor: Path, fields: list[WriteField]):
             return result
 
         check_donor()
-        return {"patch": arguments, "donor": donor_name, "donor_sha256": digest}, verify_copy, edit, {
+        return {"patch": arguments, "donor": donor_name, "resolved_donor": str(donor), "donor_sha256": digest}, verify_copy, edit, {
             **details, "donor_sha256": digest,
         }
 

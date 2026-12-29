@@ -99,9 +99,12 @@ async def main():
             "AAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCOAL+Lf//Z"
         ))
 
+        cache = root / "cities.txt"
+        cache.write_text("1\tTest City\tTest City\t\t1.25\t-2.5\tP\tPPL\tXX\t\t\t\t\t\t1\t\t0\tUTC\t2026-01-01\n",
+                         encoding="utf-8")
         params = StdioServerParameters(
             command=sys.executable, args=[str(server)],
-            env={"METADATA_INPUT_ROOT": tmp, "METADATA_OUTPUT_ROOT": tmp},
+            env={"METADATA_INPUT_ROOT": tmp, "METADATA_OUTPUT_ROOT": tmp, "METADATA_GEONAMES_FILE": str(cache)},
         )
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer, read_timeout_seconds=timedelta(seconds=30)) as session:
@@ -109,6 +112,19 @@ async def main():
                 catalog = await session.list_tools()
                 assert {tool.name for tool in catalog.tools} == TOOLS
                 assert all(tool.inputSchema.get("additionalProperties") is False for tool in catalog.tools)
+                roots = await call(session, "list_roots")
+                assert tmp in str(roots), roots
+                (root / "scoped").mkdir()
+                (root / "scoped" / "input.txt").write_bytes(b"scoped")
+                inspected = await call(session, "inspect_file", input_root=str(root / "scoped"), path="input.txt")
+                assert inspected["filesystem"]["size_bytes"] == 6, inspected
+                caps = await call(session, "capabilities")
+                assert caps["inspect_file"]["content_bytes"] == 64 * 1024**2, caps
+                with (Path(tmp) / "index.bin").open("wb") as stream:
+                    stream.truncate(299_212_800)
+                large = await call(session, "inspect_file", path="index.bin")
+                assert large["filesystem"]["size_bytes"] == 299_212_800, large
+                assert large["git"]["reason"] == "limit_exceeded", large
                 invalid = await call(session, "read_metadata", path="example.html", recursive=True)
                 assert invalid["code"] == "invalid_argument", invalid
 
@@ -136,6 +152,14 @@ async def main():
                     "latitude": 1.25, "longitude": -2.5, "altitude": -3.5,
                 }
                 await apply_preview(session, "set_gps", **gps)
+                source = [{"path": "geo.jpg", "source_id": "synthetic"}]
+                default = await call(session, "read_date_manifest", records=source)
+                assert "place" not in default["results"][0], default
+                result = await call(session, "read_date_manifest", records=source, include_place=True)
+                place = result["results"][0]["place"]
+                assert place == {"status": "approximate", "geoname_id": "1", "label": "Test City",
+                                 "country": "XX", "timezone": "UTC"}, result
+                assert not any(s in json.dumps(result) for s in ("GPS", "Latitude", "Longitude", "1.25", "-2.5")), result
                 location = await call(session, "read_metadata", path="geo.jpg", fields=["location"])
                 assert location["fields"]["location"]["status"] == "present", location
                 assert all("value" not in item for item in location["fields"]["location"]["observations"]), location
@@ -143,6 +167,13 @@ async def main():
                     session, "strip_metadata", source="geo.jpg", destination="share.jpg",
                     profile="photo_location_and_serials",
                 )
+                search = await call(session, "search_landmarks", references=source, candidates=[
+                    {"source_id": "copy", "path": "geo.jpg"}, {"source_id": "clean", "path": "share.jpg"},
+                ])
+                assert search["unknown_position"] == ["clean"], search
+                assert search["results"][0]["nearest_reference_id"] == "synthetic", search
+                assert search["results"][0]["repeated_position"], search
+                assert not any(s in json.dumps(search) for s in ("GPS", ".jpg", "1.25", "-2.5")), search
                 stripped = await call(session, "read_metadata", path="share.jpg", fields=["location"])
                 assert stripped["fields"]["location"]["status"] == "missing", stripped
                 await apply_preview(
@@ -454,6 +485,33 @@ async def check_inconsistency_and_dates(root, session):
         '<!doctype html><html><head><meta name="author" content="First fixture">'
         '<meta name="author" content="Second fixture"></head><body></body></html>\n', encoding="utf-8",
     )
+    # MCP-14 preserves exact values and per-source failures.
+    evidence = await call(session, "read_date_manifest", records=[
+        {"path": "dates/match.jpg", "source_id": "asset-1"},
+        {"path": "absent.jpg", "source_id": "asset-2"},
+    ])
+    good, bad = evidence["results"]
+    assert good["source_id"] == "asset-1" and bad["status"] == "error", evidence
+    raw = {item["source"]: item["raw"] for item in good["observations"]}
+    assert raw["ExifIFD:OffsetTimeOriginal"] == "+02:00", evidence
+    assert raw["ExifIFD:SubSecTimeOriginal"] == "00120", evidence
+    # MCP-37 checks ExifTool numeric and zero-prefixed representations on disk.
+    samples = []
+    for digits in ("961", "004"):
+        path = root / f"fraction-{digits}.jpg"
+        shutil.copyfile(root / "sample.jpg", path)
+        edit_fixture(path, common[0], f"-ExifIFD:SubSecTimeOriginal={digits}", "-IFD0:Model=Sample camera",
+                     "-ExifIFD:OffsetTimeOriginal=+02:00")
+        samples.append({"source_id": digits, "path": path.name})
+    evidence = await call(session, "read_date_manifest", records=samples)
+    for digits, row in zip(("961", "004"), evidence["results"], strict=True):
+        fields = {v["source"]: v for v in row["observations"]}
+        for tag in ("ExifIFD:DateTimeOriginal", "ExifIFD:OffsetTimeOriginal", "IFD0:Model",
+                    "ExifIFD:SubSecTimeOriginal"):
+            assert fields[tag]["status"] == "accepted", row
+        fraction = fields["ExifIFD:SubSecTimeOriginal"]
+        assert fraction["digits"] == digits and fraction["precision"] == 3, row
+        assert str(fraction["raw"]) == digits, row
     request = {"directory": "dates", "fields": ["capture_date", "creator"]}
     audit = await call(session, "find_inconsistent_metadata", **request)
     assert audit == await call(session, "find_inconsistent_metadata", **request)

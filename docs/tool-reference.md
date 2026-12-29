@@ -10,16 +10,30 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 
 ## Shared inputs and results
 
-- Use local paths relative to `METADATA_INPUT_ROOT` for inputs and to
-  `METADATA_OUTPUT_ROOT` for destinations. Each root defaults to the server's
-  working directory. Use forward slashes. Paths are limited to 1,024 UTF-8
-  bytes. The server rejects absolute paths, globs, native option syntax,
-  parent traversal, and symlinks that escape the root. The destination parent
-  must exist.
+- Call `list_roots` to discover the current local roots. Supply a permitted
+  absolute path, or use a relative path under the home directory. Pass
+  `input_root` and `output_root` to select narrower directories for one
+  request, including all manifest records. For example, call `inspect_file`
+  with `{"input_root":"/tmp/photos","path":"sample.jpg"}` if that folder
+  exists and is permitted. A selected directory cannot expand access.
+- An administrator can restrict each direction with `METADATA_INPUT_ROOT`
+  and `METADATA_OUTPUT_ROOT`. Use existing absolute directories. Each path
+  allows up to 1,024 UTF-8 bytes. The server rejects globs, option syntax,
+  parent traversal and links outside the selected root. Create the
+  destination parent in advance.
+- Hidden entries are excluded by default. Use `include_hidden` to select
+  ordinary hidden content. Protected files remain unavailable. Set
+  `allow_hydration` only for a deliberate cloud download. Writes in AppData
+  require `allow_appdata_write`. Keep the same scope for preview and apply.
+  The server binds the preview to the resolved source and destination.
+- The Git probe runs only in the home directory or an explicitly configured
+  input directory. Auto-discovered external paths return `outside_git_scope`.
 - A scan takes a `directory` and optional `depth` from 0 to 2. At depth 0 it
   scans files directly in the directory. It returns results in path order.
   It visits up to 500 entries and processes up to 100 files and 256 MiB per
-  scan. Check `limits` and `unprocessed` for incomplete coverage.
+  scan. Check `limits` and `unprocessed` for incomplete coverage. Scans
+  skip online-only files and report `hydration_required`. To read an
+  online-only file, use an exact path and enable `allow_hydration`.
 - General metadata selections take 1 to 8 distinct `fields`. The default is
   `copyright`, `creator`, `description`, and `title`. Other choices are
   `subject`, `date`, `capture_date`, `language`, `keywords`, `camera_model`,
@@ -30,7 +44,17 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
   fields, `title`, `creator`, `date`, `language`, `description`, `copyright`,
   and `keywords`. The Pandoc readers are `markdown` for `.md` and
   `.markdown` and `html` for `.html`, `.htm`, and `.xhtml`.
-- The file size limit is 64 MiB. Pandoc input has a 2 MiB limit. Requests
+- Call `capabilities` with no arguments to discover root aliases and limits.
+  MCP-02 adds optional `root_id` to `inspect_file` and `read_metadata`.
+  Define `METADATA_READ_ROOTS` as a JSON object such as
+  `{"external":"/data/readonly"}`. Use existing absolute directories and
+  a separate output directory. Named roots permit stat and selected embedded
+  reads only. Writes into those trees fail even under an overlapping output root.
+  Unknown aliases return `unknown_root`. Missing paths have filesystem status
+  `missing` on inspection. Access errors can return `permission_denied`.
+- MCP-01 returns stat facts above 64 MiB. It skips Git and content probes with
+  `reason=limit_exceeded`. Named inspections also skip probes.
+  The file size limit for metadata reads is 64 MiB. Pandoc input has a 2 MiB limit. Requests
   have a 60-second deadline. Native commands have a five-second deadline,
   a 1 MiB output limit, and a shared concurrency limit of two. Structured
   responses have a 128 KiB limit. A field allows up to 16 observations
@@ -46,10 +70,103 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 
 | Tool | Use this when and example arguments | Defaults, result, and compatibility |
 | --- | --- | --- |
+| `list_roots` | Discover permitted local roots. `{}` | Reports current input and output locations. |
+| `capabilities` | Discover aliases, limits and version. `{}` | Does not disclose configured paths. |
+| `read_date_manifest` | MCP-14 reads selected dates. `{"records":[{"source_id":"asset","root_id":"default","path":"photo.jpg"}]}` | Supply 1–10 distinct IDs per call. JPEG, TIFF, PNG, WEBP, PDF and MP4 use fixed ExifTool fields. Preserve group names, values, offsets, fractions and model. Check each result. Keep filesystem modification separate. For ZIP members use a verified temporary copy and retain the occurrence ID. The server does not choose an event date. |
+| `search_landmarks` | Compare selected camera positions and capture times. See [private landmark review](#private-landmark-review). | Use 1–10 references and 1–25 candidates. Returns ordered review evidence by source ID. |
 | `inspect_file` | Get file type and Git context before choosing a metadata reader. `{"path":"original.png"}` | Takes an exact file or directory. Returns path, filesystem, content type, and Git sections. Missing files and unavailable probes can have separate section statuses. Blame is off by default. To request it, supply both `blame_start_line` and `blame_end_line` as positive inclusive bounds covering at most 100 lines. Invalid bounds return `invalid_argument`. |
 | `read_metadata` | Check selected camera or container fields. `{"path":"sample.jpg","fields":["copyright","camera_model"]}` | Takes one file and the general field selection. Returns format, per-field status, and observations. Uses ExifTool for mapped native fields, Mutagen for supported audio, and Pandoc for Markdown. HTML reads use native fields. Unknown formats return `unsupported_format`. DOCX returns `backend_unavailable` because the supported image lacks the Archive::Zip decoder. |
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
 | `version` | Identify the server before reporting a result. `{}` | Takes no arguments. Returns the server version string. The tool rejects extra arguments. |
+
+## Date evidence diagnostics
+
+MCP-37 separates read coverage from the usability of each observation in
+`read_date_manifest`. Check the source ID and row status first.
+
+- `error` has a per-file `code`. A native warning gives `incomplete` with
+  `native_warning` in `reason_codes`. The server withholds the warning text.
+  A read without a warning gives `ok`. Both kinds of read can return usable
+  observations. A warning alone does not identify a faulty field.
+- `unavailable_fields` lists selectors for which the reader returned no value.
+  Each entry gives `not_observed` for an ordinary read or `incomplete_read`
+  when a warning limits coverage. Some selectors apply only to other formats.
+- Each observation keeps `role`, `source` and `raw`. An `accepted` status
+  indicates a usable individual value. Check agreement and time zones before
+  combining values. An `unavailable` status gives a `code` of `invalid_date`,
+  `invalid_offset`, `invalid_fraction`, `invalid_model` or `multiple_values`
+  for duplicate values of a tag in one native group. The row also lists
+  these codes once in `reason_codes`.
+- For accepted fractions, use the `digits` string and `precision` digit count.
+  For example, numeric `961` and text `"004"` both give precision 3. Their
+  values represent 961 and 4 milliseconds respectively. Keep leading zeros.
+
+## Offline place hints for date manifests
+
+For MCP-30, pass `include_place: true` to `read_date_manifest`. Only this opt-in
+adds location selectors to the date query. Coordinates remain inside the
+metadata server. No requests go to a geocoding service. The default is
+`false` and omits `place`. Date evidence and source IDs stay separate.
+
+Set `METADATA_GEONAMES_FILE` on the metadata server to an absolute path to a
+trusted local, uncompressed [GeoNames cities extract](https://download.geonames.org/export/dump/readme.txt).
+Use UTF-8 text with no header and 19 tab-separated columns. The resolver reads
+columns 1 (ID), 2 (name), 5 and 6 (latitude and longitude), 7 (feature class
+`P`), 9 (country) and 18 (time zone). The reference file must be in permitted
+local storage. Its path comes only from the host. Limits are 64 MiB, 250,000
+rows and 64 KiB per row. Configure the cache separately. The server never
+downloads one. Credit GeoNames under CC BY 4.0 when reusing its labels.
+
+The nearest populated place within 50 km gives `place.status=approximate`,
+`geoname_id`, `label`, `country` and `timezone`. A hint does not establish
+attendance. Two candidates within 1 km of the same distance give
+`ambiguous`. Duplicate coordinates or EXIF and XMP positions more than 100 m
+apart give `conflicting`. Other statuses are `missing`, `incomplete`, `unmatched`
+and `unavailable` for an absent or unusable cache. A failed lookup does not
+discard date evidence. The archive host can join this evidence to a private
+calendar without transferring coordinates.
+
+## Private landmark review
+
+For MCP-34, call `search_landmarks` with exact local files. Use distinct opaque
+source IDs across both lists. Each record accepts the same path and optional
+`root_id` as `read_date_manifest`. Use an optional `camera_id` only for a known
+camera. The tool never guesses identity from the model. Set
+`stale_position: true` to disregard a known stale position.
+
+```json
+{
+  "references": [{"source_id": "a", "path": "trip/reference.jpg", "camera_id": "one"}],
+  "candidates": [{"source_id": "b", "path": "walk/photo.jpg", "camera_id": "one"}],
+  "radius_m": 750,
+  "window_seconds": 300
+}
+```
+
+- `results` preserves candidate order. The nearest usable position gives
+  `nearest_reference_id` and `distance_band`. Bands report the first inclusive
+  upper bound in metres, from `le_25m` through 100, 250, 500, 750, 1000 and 5000,
+  then `gt_5000m`. The inclusive radius defaults to 750 m and accepts 1–50000 m.
+  `repeated_position` means an exact position occurs more than once among
+  usable records in this call. It cannot identify a scene or prove freshness.
+- Independently, `time_reference_id` identifies the closest capture time with
+  the same camera ID. `time_delta_seconds` subtracts that time from the
+  candidate time. EXIF and XMP capture evidence must agree. Compare instants
+  with known offsets in UTC. Compare two floating readings on the camera
+  clock only. Fractions support microsecond precision. The inclusive window
+  defaults to 300 seconds and accepts 0–86400 seconds. Ties on either axis
+  use the first reference in request order.
+- Check `position_status` and `time_status` before filtering on `within_radius`
+  or `within_window`. An unavailable comparison gives a null reference and
+  false flag. Status codes include `ok`, `floating`, `missing`, `incomplete`,
+  `conflicting`, `stale`, `no_reference`, `unknown_camera`, `incompatible_clock`
+  and per-file error codes. `references` lists individual reference statuses.
+  `coverage` counts inputs, usable positions and usable times with camera IDs
+  for each list. `unknown_position` retains candidate IDs with no usable position,
+  even if their time is close.
+- The tool reads fixed tags locally. It returns no coordinates, file paths,
+  camera IDs or absolute dates. It does no place lookup and moves no files.
+  Review the candidates visually before making decisions.
 
 ## Scan, compare, and export
 
@@ -108,7 +225,7 @@ for field sources and limitations.
 | --- | --- |
 | `help()` | Use MCP `tools/list` for live methods and schemas. |
 | `exiftool_passthrough(arguments=...)` | Use `read_metadata` with canonical fields, a typed write tool, or a bounded scan. Report any missing workflow with the format, field, and expected result. |
-| A glob, an absolute path, or `recursive=true` | Use exact root-relative paths, a directory scan with bounded `depth`, or an explicit `apply_metadata_manifest` for supported batch patches. |
+| A glob or `recursive=true` | Use exact local paths, a directory scan with bounded `depth`, or an explicit `apply_metadata_manifest` for supported batch patches. |
 | An all-tag read or `include_full_metadata=true` | Select bounded fields in `read_metadata` or `read_document_attributes`. For document reads, omit `source_format` to infer a supported reader. |
 | An in-place edit, arbitrary `tags`, or `copy_metadata(source, dest, only)` | Preview a new derivative. Pass explicit `source` and `destination` and use structured `operations` for a general patch. A copy uses `donor` for the metadata origin, `source` for the asset to edit, and `fields` for the canonical selection. |
 | `set_gps` with coordinate or altitude reference flags | Pass signed numbers. Negative coordinates mean south or west. Negative altitude means below sea level. |

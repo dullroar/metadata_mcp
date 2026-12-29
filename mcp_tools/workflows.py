@@ -15,6 +15,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+import mcp_fs_policy as fs
 from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, request_deadline, safe_component
 from .native import FORMATS
 from .observations import text_values
@@ -62,6 +63,8 @@ def scan(directory, depth, fields, read):
         try:
             info = path.lstat()
             if stat.S_ISDIR(info.st_mode) and level <= depth:
+                if local_path(name, inspect=True)[1] != path:
+                    raise BoundaryError("conflict", "The directory changed during the scan.")
                 children = []
                 invalid = False
                 with os.scandir(path) as entries:
@@ -72,9 +75,20 @@ def scan(directory, depth, fields, read):
                             unlisted.append(name)
                             break
                         visited += 1
+                        candidate = Path(entry.path)
+                        try:
+                            fs.check(candidate, discover=True)
+                        except fs.Denied as exc:
+                            # Hidden and protected entries are outside the selection.
+                            # Report incomplete coverage for offline files and unsafe links.
+                            if exc.code == "link":
+                                limits.add("symlinks")
+                            elif exc.code not in {"hidden", "system", "protected_path", "special"}:
+                                limits.add(exc.code)
+                            continue
                         if safe_component(entry.name):
                             child_name = (Path(name) / entry.name).as_posix()
-                            children.append((child_name, level + 1, Path(entry.path)))
+                            children.append((child_name, level + 1, candidate))
                         else:
                             invalid = True
                     else:
@@ -216,7 +230,8 @@ def export_csv(directory, depth, fields, destination, preview, expected_preview,
     if report["limits"]:
         raise BoundaryError("limit_exceeded", "The scan did not cover the complete selection.")
     payload = csv_bytes(report, fields)
-    state = json.dumps([directory, depth, fields, destination, revisions], sort_keys=True).encode()
+    scope = [str(local_path(directory, inspect=True)[1]), str(output)]
+    state = json.dumps([directory, depth, fields, destination, scope, revisions], sort_keys=True).encode()
     token = hashlib.sha256(state + b"\0" + payload).hexdigest()
     result = {"destination": destination, "file_count": len(report["files"]), "bytes": len(payload)}
     if preview:
@@ -232,7 +247,7 @@ def export_csv(directory, depth, fields, destination, preview, expected_preview,
                     raise BoundaryError("conflict", "An input changed before CSV publication.")
             if local_path(destination, output=True)[1] != output:
                 raise BoundaryError("conflict", "The destination path changed before publication.")
-            os.link(stage, output)
+            fs.publish(stage, output)
     except FileExistsError as exc:
         raise BoundaryError("conflict", "The destination already exists.") from exc
     except OSError as exc:

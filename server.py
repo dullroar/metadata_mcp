@@ -5,31 +5,36 @@ import mimetypes
 import os
 import shutil
 import stat
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
+import mcp_fs_policy as fs
 from mcp_tools.boundary import (
-    BoundaryError, MAX_DOCUMENT_BYTES, MetadataMCP, PathInput, check_selection,
-    local_path, response_within_limit, run_command,
+    BoundaryError, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, read_roots, MetadataMCP, PathInput, check_selection,
+    configured_roots, local_path, response_within_limit, request_deadline, run_command,
 )
 from mcp_tools.documents import DOCUMENT_KEYS, read_document
 from mcp_tools.expanded import (
-    InconsistentField, Manifest, Offset, SensitiveField, metadata_manifest, normalize_capture_plan,
+    InconsistentField, Manifest, Offset, SensitiveField, date_observation, metadata_manifest, normalize_capture_plan,
     read_inconsistencies, sensitive_report,
 )
+from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
+from mcp_tools.places import PLACE_TAGS, attach_places, private_point
 from mcp_tools.workflows import ScanDepth, audit, compare, export_csv, field_status, scan
 from mcp_tools.native import (
     DEFAULT_FIELDS, FieldName, PreviewToken, SetOperation, Text, WriteField,
-    copy_plan, gps_plan, patch_plan, patch_values, read_fields, read_catalog_fields, strip_plan, write_derivative,
+    format_for, query, matches, copy_plan, gps_plan, patch_plan, patch_values, read_fields, read_catalog_fields, strip_plan, write_derivative,
 )
 
 mcp = MetadataMCP(
     "metadata",
     instructions=(
-        "Use root-relative local paths. Call inspect_file for filesystem, "
+        "Use list_roots for permitted local paths. Pass absolute paths or choose "
+        "input_root and output_root. Call inspect_file for filesystem, "
         "content type and Git context. Use read_document_attributes for Markdown "
         "or HTML semantics and read_metadata for selected embedded fields. "
         "Preview writes before applying them to a new destination."
@@ -234,6 +239,10 @@ def _parse_git_blame(output: str) -> list[dict]:
 
 def _git_info(file_path: Path, blame_start_line: int | None, blame_end_line: int | None) -> dict:
     """Gather read-only Git context for a file, optionally including bounded blame."""
+    # Avoid interpreting Git configuration from automatically discovered drives.
+    trusted = configured_roots() or [Path.home()]
+    if not any(file_path.is_relative_to(base) for base in trusted):
+        return {"status": "skipped", "reason": "outside_git_scope"}
     start_directory = file_path if file_path.is_dir() else file_path.parent
     rc, stdout, stderr, error = _run_readonly_command(
         [_GIT, "-C", str(start_directory), "rev-parse", "--show-toplevel"]
@@ -244,6 +253,8 @@ def _git_info(file_path: Path, blame_start_line: int | None, blame_end_line: int
         return {"status": "not_repository", "reason": "Path is not inside a Git work tree"}
 
     repo_root = stdout.strip()
+    if not any(Path(repo_root).is_relative_to(base) for base in trusted):
+        return {"status": "skipped", "reason": "outside_git_scope"}
     relative_path = os.path.relpath(file_path, repo_root)
     branch_rc, branch_stdout, _, _ = _run_readonly_command(
         [_GIT, "-C", repo_root, "symbolic-ref", "--quiet", "--short", "HEAD"]
@@ -312,12 +323,38 @@ def _git_info(file_path: Path, blame_start_line: int | None, blame_end_line: int
 
 
 @mcp.tool(structured_output=True)
+def list_roots() -> dict[str, Any]:
+    """Discover permitted local input and output roots. Use capabilities for read-only aliases."""
+    try:
+        return response_within_limit(fs.list_roots(inputs=configured_roots(), outputs=configured_roots(output=True)))
+    except (BoundaryError, fs.Denied) as exc:
+        return BoundaryError(exc.code, str(exc)).result()
+
+
+@mcp.tool(structured_output=True)
+def capabilities() -> dict[str, Any]:
+    """List configured aliases and effective inspection limits without host paths."""
+    try:
+        return {"version": version(), "input_roots": ["default", *sorted(read_roots())],
+                "output_roots": ["default"],
+                "named_inputs": ["inspect_file", "read_metadata", "read_date_manifest", "search_landmarks"],
+                "landmark_references": 10, "landmark_candidates": 25,
+                "date_records": 10,
+                "inspect_file": {"paths": 1, "glob": False, "content_bytes": MAX_FILE_BYTES},
+                "document_bytes": MAX_DOCUMENT_BYTES, "scan_depth": 2, "manifest_records": 25}
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
 def inspect_file(
     path: PathInput,
     blame_start_line: LineNumber | None = None,
     blame_end_line: LineNumber | None = None,
+    root_id: PathInput = "default",
 ) -> dict[str, Any]:
-    """Inspect one root-relative path. Optional Git blame covers at most 100 lines."""
+    """Inspect one exact local path. Optional Git blame covers at most 100 lines."""
     try:
         if blame_start_line is not None or blame_end_line is not None:
             if (
@@ -325,8 +362,28 @@ def inspect_file(
                 or blame_start_line < 1 or not 0 <= blame_end_line - blame_start_line < 100
             ):
                 raise BoundaryError("invalid_argument", "Supply both bounds for a range of 1 to 100 lines.")
-        submitted, resolved = local_path(path, inspect=True)
+        submitted, resolved = local_path(path, inspect=True, root_id=root_id, max_bytes=None)
         filesystem = _filesystem_info(submitted)
+        try:
+            large = resolved.stat().st_size > MAX_FILE_BYTES
+        except FileNotFoundError:
+            large = False
+        except PermissionError:
+            return BoundaryError("permission_denied", "Access denied.").result()
+        except OSError:
+            return BoundaryError("unreadable", "Cannot stat input.").result()
+        if large or root_id != "default":
+            # Avoid traversing an archive root for Git context or disclosing host paths.
+            reason = "limit_exceeded" if large else "read_only_root"
+            skipped = {"status": "skipped", "reason": reason, "limit_bytes": MAX_FILE_BYTES}
+            filesystem.pop("symlink_target", None)
+            filesystem.pop("symlink_error", None)
+            if filesystem["status"] == "error":
+                filesystem["error"] = "Cannot stat input."
+            return response_within_limit({
+                "path": {"input": path, "root_id": root_id}, "filesystem": filesystem,
+                "content_type": skipped, "git": skipped,
+            })
         try:
             content_type = _content_type_info(submitted, filesystem)
         except Exception as exc:
@@ -344,6 +401,7 @@ def inspect_file(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def read_document_attributes(
     path: PathInput,
     source_format: DocumentReader | None = None,
@@ -372,15 +430,144 @@ def read_document_attributes(
 
 
 @mcp.tool(structured_output=True)
-def read_metadata(path: PathInput, fields: MetadataFields | None = None) -> dict[str, Any]:
+@fs.scoped
+def read_metadata(path: PathInput, fields: MetadataFields | None = None, root_id: PathInput = "default") -> dict[str, Any]:
     """Read a bounded selection of canonical embedded fields from one file."""
     try:
         selected = fields if fields is not None else list(DEFAULT_FIELDS)
         check_selection(selected, 8)
-        _, source = local_path(path)
+        _, source = local_path(path, root_id=root_id)
         return response_within_limit(read_fields(source, selected))
     except BoundaryError as exc:
         return exc.result()
+
+
+class DateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_id: Annotated[str, Field(min_length=1, max_length=128)]
+    root_id: PathInput = "default"
+    path: PathInput
+
+
+_DATE_EVIDENCE = {
+    "capture": ("ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal"),
+    "offset": ("ExifIFD:OffsetTimeOriginal", "ExifIFD:OffsetTimeDigitized"),
+    "fraction": ("ExifIFD:SubSecTimeOriginal",),
+    "model": ("IFD0:Model", "XMP-tiff:Model"),
+    "digitization": ("ExifIFD:CreateDate",),
+    "container": ("QuickTime:CreateDate", "TrackCreateDate", "MediaCreateDate"),
+    "modification": ("IFD0:ModifyDate", "QuickTime:ModifyDate", "XMP-xmp:ModifyDate"),
+    "document": ("PDF:CreateDate", "PDF:ModifyDate"),
+}
+
+
+def _date_diagnostics(data):
+    # ExifTool can warn without naming a field. Never assign that warning
+    # to a present value or copy free-form native diagnostics into a response.
+    warned = bool(data.get("Warning"))
+    missing = {}
+    observations = []
+    for role, selectors in _DATE_EVIDENCE.items():
+        for selector in selectors:
+            found = [tag for tag in data if matches(tag, selector)]
+            if not found:
+                missing[selector] = "incomplete_read" if warned else "not_observed"
+            groups = Counter(tag.partition(":")[0] for tag in found)
+            for tag in found:
+                multiple = groups[tag.partition(":")[0]] > 1
+                observations.append(date_observation(role, tag, data[tag], multiple))
+    observations.sort(key=lambda item: item["source"])
+    if len(json.dumps(observations)) > 8192:
+        raise BoundaryError("limit_exceeded", "Too many date values.")
+    reasons = {item["code"] for item in observations if "code" in item}
+    if warned:
+        reasons.add("native_warning")
+    return dict(status="incomplete" if warned else "ok", observations=observations,
+                unavailable_fields=missing, reason_codes=sorted(reasons))
+
+
+def _manifest_read(item, selectors, deadline):
+    from time import monotonic
+
+    if monotonic() >= deadline:
+        raise BoundaryError("limit_exceeded", "The date request expired.")
+    _, path = local_path(item.path, root_id=item.root_id)
+    kind = format_for(path)
+    if kind not in {"JPEG", "TIFF", "PNG", "WEBP", "PDF", "MP4"}:
+        raise BoundaryError("unsupported_format", "No verified date reader.")
+    before = path.stat()
+    data = query(path, kind, selectors, allow_warnings=True)
+    after = path.stat()
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
+    ):
+        raise BoundaryError("conflict", "The source changed during the read.")
+    return data, after
+
+
+class LandmarkInput(DateInput):
+    camera_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")] | None = None
+    stale_position: bool = False
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def search_landmarks(
+    references: Annotated[list[LandmarkInput], Field(min_length=1, max_length=10)],
+    candidates: Annotated[list[LandmarkInput], Field(min_length=1, max_length=25)],
+    radius_m: Annotated[int, Field(ge=1, le=50000)] = 750,
+    window_seconds: Annotated[int, Field(ge=0, le=86400)] = 300,
+) -> dict[str, Any]:
+    """Compare private positions and same-camera times. Supply known camera IDs. Review only."""
+    items = references + candidates
+    if len({item.source_id for item in items}) != len(items):
+        return BoundaryError("invalid_argument", "Source IDs must be distinct.").result()
+    deadline = request_deadline()
+    evidence = []
+    for item in items:
+        try:
+            data, _ = _manifest_read(item, LANDMARK_TAGS, deadline)
+            evidence.append(observe(item, data))
+        except BoundaryError as exc:
+            evidence.append(Evidence(item.source_id, exc.code, exc.code))
+        except OSError:
+            evidence.append(Evidence(item.source_id, "unreadable", "unreadable"))
+    try:
+        return response_within_limit(compare_landmarks(
+            evidence[:len(references)], evidence[len(references):], radius_m, window_seconds,
+        ))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def read_date_manifest(
+    records: Annotated[list[DateInput], Field(min_length=1, max_length=10)], include_place: bool = False,
+) -> dict[str, Any]:
+    """Read dates by source ID. Opt into approximate offline place labels. Never returns coordinates."""
+    if len({item.source_id for item in records}) != len(records):
+        return BoundaryError("invalid_argument", "Source IDs must be distinct.").result()
+    selectors = tuple(tag for group in _DATE_EVIDENCE.values() for tag in group)
+    pending = []
+    if include_place:
+        selectors += PLACE_TAGS
+    results = []
+    deadline = request_deadline()
+    for item in records:
+        row = {"source_id": item.source_id}
+        try:
+            data, after = _manifest_read(item, selectors, deadline)
+            row.update(filesystem_modified_ns=after.st_mtime_ns, **_date_diagnostics(data))
+            if include_place:
+                pending.append((row, private_point(data)))
+        except BoundaryError as exc:
+            row.update(status="error", code=exc.code)
+        except OSError:
+            row.update(status="error", code="unreadable")
+        results.append(row)
+    attach_places(pending)
+    return response_within_limit({"results": results})
 
 
 def _metadata_selection(fields):
@@ -390,6 +577,7 @@ def _metadata_selection(fields):
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def find_missing_metadata(directory: PathInput, depth: ScanDepth = 0) -> dict[str, Any]:
     """Find files with no non-empty copyright notice across checked sources."""
     try:
@@ -411,6 +599,7 @@ def find_missing_metadata(directory: PathInput, depth: ScanDepth = 0) -> dict[st
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def audit_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: MetadataFields | None = None,
 ) -> dict[str, Any]:
@@ -424,6 +613,7 @@ def audit_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def compare_metadata(
     left: PathInput, right: PathInput, fields: MetadataFields | None = None,
 ) -> dict[str, Any]:
@@ -440,6 +630,7 @@ def compare_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def export_metadata_csv(
     directory: PathInput, destination: PathInput, depth: ScanDepth = 0,
     fields: MetadataFields | None = None, preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -462,6 +653,7 @@ def _write_patch(source, destination, operations, preview, expected_preview):
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def write_metadata(
     source: PathInput, destination: PathInput, operations: Operations,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -471,6 +663,7 @@ def write_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_copyright(
     source: PathInput, destination: PathInput, copyright: Text,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -481,6 +674,7 @@ def set_copyright(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_author(
     source: PathInput, destination: PathInput, author: Text,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -491,6 +685,7 @@ def set_author(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_description(
     source: PathInput, destination: PathInput, description: Text,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -501,6 +696,7 @@ def set_description(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def copy_metadata(
     donor: PathInput, source: PathInput, destination: PathInput, fields: WriteFields,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -526,6 +722,7 @@ def copy_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_gps(
     source: PathInput, destination: PathInput, latitude: Latitude, longitude: Longitude,
     altitude: Altitude | None = None,
@@ -543,6 +740,7 @@ def set_gps(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def strip_metadata(
     source: PathInput, destination: PathInput, profile: Literal["photo_location_and_serials"],
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -555,6 +753,7 @@ def strip_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def find_inconsistent_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: InconsistentFields | None = None,
 ) -> dict[str, Any]:
@@ -569,6 +768,7 @@ def find_inconsistent_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def audit_sensitive_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: SensitiveFields | None = None,
     include_values: bool = False,
@@ -583,6 +783,7 @@ def audit_sensitive_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def normalize_metadata_dates(
     source: PathInput, destination: PathInput, source_offset: Offset | None = None,
     target_timezone: Literal["UTC"] = "UTC",
@@ -598,6 +799,7 @@ def normalize_metadata_dates(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def apply_metadata_manifest(records: Manifest, preview: bool = True) -> dict[str, Any]:
     """Preview or apply an ordered batch of verified metadata patches."""
     try:
@@ -607,6 +809,7 @@ def apply_metadata_manifest(records: Manifest, preview: bool = True) -> dict[str
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def inventory_document_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: DocumentFields | None = None,
 ) -> dict[str, Any]:
@@ -630,7 +833,7 @@ def inventory_document_metadata(
 @mcp.tool()
 def version() -> str:
     """Return the metadata_mcp server version."""
-    return "2.2.0"
+    return "2.6.0"
 
 
 if __name__ == "__main__":

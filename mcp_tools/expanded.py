@@ -64,6 +64,39 @@ def parse_instant(value, offset=None, fraction=None):
     return timestamp.astimezone(timezone.utc), digits.rstrip("0")
 
 
+def date_observation(role, source, raw, multiple):
+    """Report the usability of this value independently of native query coverage."""
+    result = dict(role=role, source=source, raw=raw, status="accepted")
+    if multiple:
+        return dict(result, status="unavailable", code="multiple_values")
+    if role == "fraction":
+        if type(raw) in (str, int) and re.fullmatch(r"[0-9]{1,32}", str(raw)):
+            return dict(result, digits=str(raw), precision=len(str(raw)))
+        return dict(result, status="unavailable", code="invalid_fraction")
+    if role == "model":
+        if type(raw) in (str, int) and str(raw).strip():
+            return result
+        return dict(result, status="unavailable", code="invalid_model")
+    try:
+        if not isinstance(raw, str):
+            raise ValueError
+        if role == "offset":
+            parse_offset(raw)
+        elif re.fullmatch(r"[0-9]{4}([-:])[0-9]{2}\1[0-9]{2}", raw):
+            datetime.fromisoformat(raw.replace(":", "-"))
+        else:
+            # Accept minute precision for the archive reader. Keep the original
+            # precision and offset (including a floating clock) in raw.
+            text = re.sub(r"([ T][0-9]{2}:[0-9]{2})(?=Z?$|[+-])", r"\1:00", raw.strip())
+            match = TIMESTAMP_PATTERN.fullmatch(text)
+            if not match:
+                raise ValueError
+            parse_instant(text, None if match.groups()[-1] else "Z")
+    except (ValueError, OverflowError):
+        return dict(result, status="unavailable", code="invalid_offset" if role == "offset" else "invalid_date")
+    return result
+
+
 def one_tag(data, tag, *, required=False):
     values = [value for key, value in data.items() if matches(key, tag)]
     if len(values) > 1 or (required and not values):
