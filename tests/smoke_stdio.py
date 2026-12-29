@@ -167,6 +167,13 @@ async def main():
                     session, "strip_metadata", source="geo.jpg", destination="share.jpg",
                     profile="photo_location_and_serials",
                 )
+                search = await call(session, "search_landmarks", references=source, candidates=[
+                    {"source_id": "copy", "path": "geo.jpg"}, {"source_id": "clean", "path": "share.jpg"},
+                ])
+                assert search["unknown_position"] == ["clean"], search
+                assert search["results"][0]["nearest_reference_id"] == "synthetic", search
+                assert search["results"][0]["repeated_position"], search
+                assert not any(s in json.dumps(search) for s in ("GPS", ".jpg", "1.25", "-2.5")), search
                 stripped = await call(session, "read_metadata", path="share.jpg", fields=["location"])
                 assert stripped["fields"]["location"]["status"] == "missing", stripped
                 await apply_preview(

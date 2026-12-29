@@ -21,7 +21,7 @@ def _pair(latitude, longitude):
     return lat, lon
 
 
-def _km(a, b):
+def distance_km(a, b):
     lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
     h = (math.sin((lat1 - lat2) / 2) ** 2
          + math.cos(lat1) * math.cos(lat2) * math.sin((lon1 - lon2) / 2) ** 2)
@@ -49,7 +49,7 @@ def private_point(data):
             if not all(xmp):
                 return "incomplete"
             points.append(_pair(xmp[0][0], xmp[1][0]))
-        if len(points) == 2 and _km(*points) > 0.1:
+        if len(points) == 2 and distance_km(*points) > 0.1:
             return "conflicting"
         return points[0] if points else "missing"
     except (TypeError, ValueError, OverflowError):
@@ -86,7 +86,7 @@ def _nearby(cache, points):
                 for point, best in zip(points, choices):
                     if abs(point[0] - city[0]) > 0.46:
                         continue
-                    km = _km(point, city)
+                    km = distance_km(point, city)
                     if km <= 50:
                         best.append((km, key, label, country, zone))
                         best.sort()

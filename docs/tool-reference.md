@@ -73,6 +73,7 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 | `list_roots` | Discover permitted local roots. `{}` | Reports current input and output locations. |
 | `capabilities` | Discover aliases, limits and version. `{}` | Does not disclose configured paths. |
 | `read_date_manifest` | MCP-14 reads selected dates. `{"records":[{"source_id":"asset","root_id":"default","path":"photo.jpg"}]}` | Supply 1–10 distinct IDs per call. JPEG, TIFF, PNG, WEBP, PDF and MP4 use fixed ExifTool fields. Preserve group names, values, offsets, fractions and model. Check each result. Keep filesystem modification separate. For ZIP members use a verified temporary copy and retain the occurrence ID. The server does not choose an event date. |
+| `search_landmarks` | Compare selected camera positions and capture times. See [private landmark review](#private-landmark-review). | Use 1–10 references and 1–25 candidates. Returns ordered review evidence by source ID. |
 | `inspect_file` | Get file type and Git context before choosing a metadata reader. `{"path":"original.png"}` | Takes an exact file or directory. Returns path, filesystem, content type, and Git sections. Missing files and unavailable probes can have separate section statuses. Blame is off by default. To request it, supply both `blame_start_line` and `blame_end_line` as positive inclusive bounds covering at most 100 lines. Invalid bounds return `invalid_argument`. |
 | `read_metadata` | Check selected camera or container fields. `{"path":"sample.jpg","fields":["copyright","camera_model"]}` | Takes one file and the general field selection. Returns format, per-field status, and observations. Uses ExifTool for mapped native fields, Mutagen for supported audio, and Pandoc for Markdown. HTML reads use native fields. Unknown formats return `unsupported_format`. DOCX returns `backend_unavailable` because the supported image lacks the Archive::Zip decoder. |
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
@@ -102,6 +103,48 @@ apart give `conflicting`. Other statuses are `missing`, `incomplete`, `unmatched
 and `unavailable` for an absent or unusable cache. A failed lookup does not
 discard date evidence. The archive host can join this evidence to a private
 calendar without transferring coordinates.
+
+## Private landmark review
+
+For MCP-34, call `search_landmarks` with exact local files. Use distinct opaque
+source IDs across both lists. Each record accepts the same path and optional
+`root_id` as `read_date_manifest`. Use an optional `camera_id` only for a known
+camera. The tool never guesses identity from the model. Set
+`stale_position: true` to disregard a known stale position.
+
+```json
+{
+  "references": [{"source_id": "a", "path": "trip/reference.jpg", "camera_id": "one"}],
+  "candidates": [{"source_id": "b", "path": "walk/photo.jpg", "camera_id": "one"}],
+  "radius_m": 750,
+  "window_seconds": 300
+}
+```
+
+- `results` preserves candidate order. The nearest usable position gives
+  `nearest_reference_id` and `distance_band`. Bands report the first inclusive
+  upper bound in metres, from `le_25m` through 100, 250, 500, 750, 1000 and 5000,
+  then `gt_5000m`. The inclusive radius defaults to 750 m and accepts 1–50000 m.
+  `repeated_position` means an exact position occurs more than once among
+  usable records in this call. It cannot identify a scene or prove freshness.
+- Independently, `time_reference_id` identifies the closest capture time with
+  the same camera ID. `time_delta_seconds` subtracts that time from the
+  candidate time. EXIF and XMP capture evidence must agree. Compare instants
+  with known offsets in UTC. Compare two floating readings on the camera
+  clock only. Fractions support microsecond precision. The inclusive window
+  defaults to 300 seconds and accepts 0–86400 seconds. Ties on either axis
+  use the first reference in request order.
+- Check `position_status` and `time_status` before filtering on `within_radius`
+  or `within_window`. An unavailable comparison gives a null reference and
+  false flag. Status codes include `ok`, `floating`, `missing`, `incomplete`,
+  `conflicting`, `stale`, `no_reference`, `unknown_camera`, `incompatible_clock`
+  and per-file error codes. `references` lists individual reference statuses.
+  `coverage` counts inputs, usable positions and usable times with camera IDs
+  for each list. `unknown_position` retains candidate IDs with no usable position,
+  even if their time is close.
+- The tool reads fixed tags locally. It returns no coordinates, file paths,
+  camera IDs or absolute dates. It does no place lookup and moves no files.
+  Review the candidates visually before making decisions.
 
 ## Scan, compare, and export
 

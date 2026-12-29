@@ -21,6 +21,7 @@ from mcp_tools.expanded import (
     InconsistentField, Manifest, Offset, SensitiveField, metadata_manifest, normalize_capture_plan,
     read_inconsistencies, sensitive_report,
 )
+from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
 from mcp_tools.places import PLACE_TAGS, attach_places, private_point
 from mcp_tools.workflows import ScanDepth, audit, compare, export_csv, field_status, scan
 from mcp_tools.native import (
@@ -334,7 +335,9 @@ def capabilities() -> dict[str, Any]:
     """List configured aliases and effective inspection limits without host paths."""
     try:
         return {"version": version(), "input_roots": ["default", *sorted(read_roots())],
-                "output_roots": ["default"], "named_inputs": ["inspect_file", "read_metadata", "read_date_manifest"],
+                "output_roots": ["default"],
+                "named_inputs": ["inspect_file", "read_metadata", "read_date_manifest", "search_landmarks"],
+                "landmark_references": 10, "landmark_candidates": 25,
                 "date_records": 10,
                 "inspect_file": {"paths": 1, "glob": False, "content_bytes": MAX_FILE_BYTES},
                 "document_bytes": MAX_DOCUMENT_BYTES, "scan_depth": 2, "manifest_records": 25}
@@ -457,14 +460,66 @@ _DATE_EVIDENCE = {
 }
 
 
+def _manifest_read(item, selectors, deadline):
+    from time import monotonic
+
+    if monotonic() >= deadline:
+        raise BoundaryError("limit_exceeded", "The date request expired.")
+    _, path = local_path(item.path, root_id=item.root_id)
+    kind = format_for(path)
+    if kind not in {"JPEG", "TIFF", "PNG", "WEBP", "PDF", "MP4"}:
+        raise BoundaryError("unsupported_format", "No verified date reader.")
+    before = path.stat()
+    data = query(path, kind, selectors, allow_warnings=True)
+    after = path.stat()
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
+    ):
+        raise BoundaryError("conflict", "The source changed during the read.")
+    return data, after
+
+
+class LandmarkInput(DateInput):
+    camera_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")] | None = None
+    stale_position: bool = False
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def search_landmarks(
+    references: Annotated[list[LandmarkInput], Field(min_length=1, max_length=10)],
+    candidates: Annotated[list[LandmarkInput], Field(min_length=1, max_length=25)],
+    radius_m: Annotated[int, Field(ge=1, le=50000)] = 750,
+    window_seconds: Annotated[int, Field(ge=0, le=86400)] = 300,
+) -> dict[str, Any]:
+    """Compare private positions and same-camera times. Supply known camera IDs. Review only."""
+    items = references + candidates
+    if len({item.source_id for item in items}) != len(items):
+        return BoundaryError("invalid_argument", "Source IDs must be distinct.").result()
+    deadline = request_deadline()
+    evidence = []
+    for item in items:
+        try:
+            data, _ = _manifest_read(item, LANDMARK_TAGS, deadline)
+            evidence.append(observe(item, data))
+        except BoundaryError as exc:
+            evidence.append(Evidence(item.source_id, exc.code, exc.code))
+        except OSError:
+            evidence.append(Evidence(item.source_id, "unreadable", "unreadable"))
+    try:
+        return response_within_limit(compare_landmarks(
+            evidence[:len(references)], evidence[len(references):], radius_m, window_seconds,
+        ))
+    except BoundaryError as exc:
+        return exc.result()
+
+
 @mcp.tool(structured_output=True)
 @fs.scoped
 def read_date_manifest(
     records: Annotated[list[DateInput], Field(min_length=1, max_length=10)], include_place: bool = False,
 ) -> dict[str, Any]:
     """Read dates by source ID. Opt into approximate offline place labels. Never returns coordinates."""
-    from time import monotonic
-
     if len({item.source_id for item in records}) != len(records):
         return BoundaryError("invalid_argument", "Source IDs must be distinct.").result()
     selectors = tuple(tag for group in _DATE_EVIDENCE.values() for tag in group)
@@ -476,19 +531,7 @@ def read_date_manifest(
     for item in records:
         row = {"source_id": item.source_id}
         try:
-            if monotonic() >= deadline:
-                raise BoundaryError("limit_exceeded", "The date request expired.")
-            _, path = local_path(item.path, root_id=item.root_id)
-            kind = format_for(path)
-            if kind not in {"JPEG", "TIFF", "PNG", "WEBP", "PDF", "MP4"}:
-                raise BoundaryError("unsupported_format", "No verified date reader.")
-            before = path.stat()
-            data = query(path, kind, selectors, allow_warnings=True)
-            after = path.stat()
-            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
-            ):
-                raise BoundaryError("conflict", "The source changed during the read.")
+            data, after = _manifest_read(item, selectors, deadline)
             observations = [{"role": role, "source": tag, "raw": value}
                             for tag, value in sorted(data.items())
                             for role, tags in _DATE_EVIDENCE.items()

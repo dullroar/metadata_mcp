@@ -11,7 +11,7 @@ import server
 from mcp_tools import boundary, native
 
 TOOLS = {
-    "list_roots", "read_date_manifest", "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
+    "list_roots", "search_landmarks", "read_date_manifest", "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
     "set_copyright", "set_author", "set_description", "copy_metadata", "set_gps",
     "strip_metadata", "version", "find_missing_metadata", "audit_metadata",
     "compare_metadata", "export_metadata_csv",
@@ -111,6 +111,91 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(place(), {"status": "conflicting"})
             tags.clear()
             self.assertEqual(place(), {"status": "missing"})
+
+    async def test_landmark_bounds_before_probes(self):
+        reference = {"source_id": "r", "path": "image.jpg"}
+        candidate = {"source_id": "c", "path": "image.jpg"}
+        valid = dict(references=[reference], candidates=[candidate])
+        for change in (dict(candidates=[]), dict(references=[]), dict(candidates=[reference]),
+                       dict(candidates=[candidate] * 26), dict(references=[reference] * 11),
+                       dict(radius_m=0), dict(radius_m=50001), dict(window_seconds=-1),
+                       dict(window_seconds=86401), dict(candidates=[dict(candidate, camera_id=" ")]),
+                       dict(candidates=[dict(candidate, latitude=1)])):
+            await self.assert_rejected("search_landmarks", {**valid, **change})
+
+    async def test_landmarks_compare_positions_and_cameras_independently(self):
+        for directory in ("walk", "field"):
+            folder = self.input / directory
+            folder.mkdir()
+            (folder / "photo.jpg").write_bytes(b"dummy")
+        position = {"GPS:GPSLatitude": 11.245, "GPS:GPSLongitude": 42.25,
+                    "GPS:GPSLatitudeRef": "N", "GPS:GPSLongitudeRef": "E"}
+        times = {"ExifIFD:DateTimeOriginal": "2026:01:01 12:30:12", "ExifIFD:OffsetTimeOriginal": "+02:00",
+                 "ExifIFD:SubSecTimeOriginal": "004"}
+        neighbor = {"ExifIFD:DateTimeOriginal": "2026:01:01 10:30:11", "ExifIFD:OffsetTimeOriginal": "+00:00",
+                    "ExifIFD:SubSecTimeOriginal": 961}
+        references = [dict(source_id="a", path="walk/photo.jpg"), dict(source_id="b", path="field/photo.jpg"),
+                      dict(source_id="c", path="image.jpg", camera_id="hidden-camera")]
+        candidates = [dict(source_id="marker", path=str(self.input / "image.jpg")),
+                      dict(source_id="unrelated", path="walk/photo.jpg", camera_id="other"),
+                      dict(source_id="stale", path="field/photo.jpg", camera_id="hidden-camera", stale_position=True),
+                      dict(source_id="absent", path="image.jpg", camera_id="hidden-camera"),
+                      dict(source_id="denied", path="../outside.jpg")]
+        # Two references 64 m apart. A marker lies about 647 m beyond the second.
+        reads = [position, {**position, "GPS:GPSLatitude": 11.245576}, times,
+                 {**position, "GPS:GPSLatitude": 11.251395}, {**position, **neighbor},
+                 {**position, **neighbor}, neighbor]
+        for radius in (500, 750):
+            with patch.object(server, "query", side_effect=reads) as probe:
+                _, report = await server.mcp.call_tool("search_landmarks", dict(
+                    references=references, candidates=candidates, radius_m=radius, window_seconds=1,
+                ))
+                self.assertEqual(probe.call_count, len(reads))
+            for private in ("GPS", "11.245", "42.25", "hidden-camera", ".jpg", "2026:"):
+                self.assertNotIn(private, str(report))
+            self.assertEqual(report["coverage"], dict(references=3, located_references=2, timed_references=1,
+                                                      candidates=5, located_candidates=2, timed_candidates=3))
+            self.assertEqual(report["unknown_position"], ["stale", "absent", "denied"])
+            marker, other, stale, absent, denied = report["results"]
+            self.assertEqual(marker["nearest_reference_id"], "b")
+            self.assertEqual(marker["distance_band"], "le_750m")
+            self.assertEqual(marker["within_radius"], radius == 750)
+            self.assertFalse(marker["repeated_position"])
+            self.assertTrue(other["repeated_position"])
+            self.assertEqual(other["time_status"], "no_reference")
+            self.assertFalse(other["within_window"])
+            self.assertEqual(denied["position_status"], "invalid_argument")
+            self.assertEqual(stale["position_status"], "stale")
+            self.assertEqual(absent["position_status"], "missing")
+            for row in (stale, absent):
+                self.assertIsNone(row["nearest_reference_id"])
+                self.assertFalse(row["within_radius"])
+                self.assertTrue(row["within_window"])
+                self.assertEqual(row["time_reference_id"], "c")
+                self.assertEqual(row["time_delta_seconds"], -0.043)
+
+    async def test_landmarks_abstain_on_bad_evidence_and_incompatible_clocks(self):
+        date = {"ExifIFD:DateTimeOriginal": "2026:01:01 12:30:12", "IFD0:Model": "common"}
+        point = {"XMP-exif:GPSLatitude": 1, "XMP-exif:GPSLongitude": 2}
+        records = [server.LandmarkInput(source_id=str(i), path="image.jpg", camera_id="camera" if i < 5 else None)
+                   for i in range(6)]
+        data = [date, {**date, **point}, {**date, "ExifIFD:OffsetTimeOriginal": "+00:00"},
+                {**date, "ExifIFD:Copy1:DateTimeOriginal": "bad", "GPS:GPSLatitude": 1},
+                {**point, "XMP-exif:Copy1:GPSLatitude": 2, "ExifIFD:DateTimeOriginal": "bad"}, date]
+        with patch.object(server, "query", side_effect=data):
+            result = server.search_landmarks(records[:1], records[1:], window_seconds=0)
+        self.assertEqual(result["unknown_position"], ["2", "3", "4", "5"])
+        same, aware, duplicate, malformed, unknown = result["results"]
+        self.assertEqual(same["position_status"], "no_reference")
+        self.assertEqual(same["time_status"], "floating")
+        self.assertTrue(same["within_window"])
+        self.assertEqual(aware["time_status"], "incompatible_clock")
+        self.assertEqual(duplicate["time_status"], "conflicting")
+        self.assertEqual(duplicate["position_status"], "incomplete")
+        self.assertEqual(malformed["time_status"], "incomplete")
+        self.assertEqual(malformed["position_status"], "conflicting")
+        self.assertEqual(unknown["time_status"], "unknown_camera")
+        self.assertTrue(all(row["time_delta_seconds"] is None for row in result["results"][1:]))
 
     async def test_discovery_has_exact_names_and_closed_schemas(self):
         catalog = {tool.name: tool.inputSchema for tool in await server.mcp.list_tools()}
