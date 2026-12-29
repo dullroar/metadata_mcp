@@ -83,6 +83,35 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["status"] for r in result["results"]], ["ok", "error"])
         self.assertEqual(server.read_date_manifest(items[:1] * 2)["code"], "invalid_argument")
 
+    async def test_mcp_30_location_is_optional_private_and_conflict_aware(self):
+        cache = self.root / "cities.txt"
+        records = [server.DateInput(path="image.jpg", source_id="item")]
+        tags = {"GPS:GPSLatitude": 11.5, "GPS:GPSLongitude": 42.25,
+                "GPS:GPSLatitudeRef": "S", "GPS:GPSLongitudeRef": "E"}
+        first = "1\tAlpha\tAlpha\t\t-11.5\t42.25\tP\tPPL\tXX\t\t\t\t\t\t1\t\t0\tUTC\t2026-01-01\n"
+
+        def place():
+            result = server.read_date_manifest(records, include_place=True)["results"][0]
+            self.assertEqual(result["source_id"], "item")
+            self.assertEqual(result["observations"], [])
+            self.assertNotIn("11.5", str(result))
+            self.assertNotIn("42.25", str(result))
+            return result["place"]
+
+        with patch.object(server, "query", return_value=tags) as query, \
+                patch.dict(os.environ, METADATA_GEONAMES_FILE=str(cache)):
+            server.read_date_manifest(records)
+            self.assertNotIn("GPS", str(query.call_args.args[2]))
+            self.assertEqual(place()["status"], "unavailable")
+            cache.write_text(first, encoding="utf-8")
+            self.assertEqual(place()["label"], "Alpha")
+            cache.write_text(first + first.replace("1\tAlpha", "2\tBeta").replace("-11.5", "-11.504"), encoding="utf-8")
+            self.assertEqual(place(), {"status": "ambiguous"})
+            tags.update({"XMP-exif:GPSLatitude": -11.504, "XMP-exif:GPSLongitude": 42.25})
+            self.assertEqual(place(), {"status": "conflicting"})
+            tags.clear()
+            self.assertEqual(place(), {"status": "missing"})
+
     async def test_discovery_has_exact_names_and_closed_schemas(self):
         catalog = {tool.name: tool.inputSchema for tool in await server.mcp.list_tools()}
         self.assertEqual(set(catalog), TOOLS)

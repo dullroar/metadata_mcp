@@ -78,6 +78,31 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
 | `version` | Identify the server before reporting a result. `{}` | Takes no arguments. Returns the server version string. The tool rejects extra arguments. |
 
+## Offline place hints for date manifests
+
+For MCP-30, pass `include_place: true` to `read_date_manifest`. Only this opt-in
+adds location selectors to the date query. Coordinates remain inside the
+metadata server. No requests go to a geocoding service. The default is
+`false` and omits `place`. Date evidence and source IDs stay separate.
+
+Set `METADATA_GEONAMES_FILE` on the metadata server to an absolute path to a
+trusted local, uncompressed [GeoNames cities extract](https://download.geonames.org/export/dump/readme.txt).
+Use UTF-8 text with no header and 19 tab-separated columns. The resolver reads
+columns 1 (ID), 2 (name), 5 and 6 (latitude and longitude), 7 (feature class
+`P`), 9 (country) and 18 (time zone). The reference file must be in permitted
+local storage. Its path comes only from the host. Limits are 64 MiB, 250,000
+rows and 64 KiB per row. Configure the cache separately. The server never
+downloads one. Credit GeoNames under CC BY 4.0 when reusing its labels.
+
+The nearest populated place within 50 km gives `place.status=approximate`,
+`geoname_id`, `label`, `country` and `timezone`. A hint does not establish
+attendance. Two candidates within 1 km of the same distance give
+`ambiguous`. Duplicate coordinates or EXIF and XMP positions more than 100 m
+apart give `conflicting`. Other statuses are `missing`, `incomplete`, `unmatched`
+and `unavailable` for an absent or unusable cache. A failed lookup does not
+discard date evidence. The archive host can join this evidence to a private
+calendar without transferring coordinates.
+
 ## Scan, compare, and export
 
 | Tool | Use this when and example arguments | Defaults, result, and compatibility |
