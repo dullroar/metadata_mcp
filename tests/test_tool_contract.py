@@ -190,9 +190,9 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
                  {**position, **neighbor}, neighbor]
         for radius in (500, 750):
             with patch.object(server, "query", side_effect=reads) as probe:
-                _, report = await server.mcp.call_tool("search_landmarks", dict(
+                report = (await server.mcp.call_tool("search_landmarks", dict(
                     references=references, candidates=candidates, radius_m=radius, window_seconds=1,
-                ))
+                ))).structured_content
                 self.assertEqual(probe.call_count, len(reads))
             for private in ("GPS", "11.245", "42.25", "hidden-camera", ".jpg", "2026:"):
                 self.assertNotIn(private, str(report))
@@ -241,7 +241,7 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(row["time_delta_seconds"] is None for row in result["results"][1:]))
 
     async def test_discovery_has_exact_names_and_closed_schemas(self):
-        catalog = {tool.name: tool.inputSchema for tool in await server.mcp.list_tools()}
+        catalog = {tool.name: tool.input_schema for tool in await server.mcp.list_tools()}
         self.assertEqual(set(catalog), TOOLS)
         self.assertTrue(all(schema["additionalProperties"] is False for schema in catalog.values()))
         for tool in TOOLS - {"version", "capabilities", "list_roots"}:
@@ -263,8 +263,7 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
             patch.object(native, "run_command") as exif_native,
         ):
             result = await server.mcp.call_tool(name, arguments)
-        if isinstance(result, tuple):
-            _, result = result
+        result = result.structured_content
         self.assertEqual(result["code"], code, result)
         server_native.assert_not_called()
         exif_native.assert_not_called()
@@ -273,7 +272,7 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         subdir = self.input / "inbox"
         subdir.mkdir()
         (subdir / "doc.md").write_bytes(b"new")
-        _, response = await server.mcp.call_tool("inspect_file", {"input_root": str(subdir), "path": "doc.md"})
+        response = (await server.mcp.call_tool("inspect_file", {"input_root": str(subdir), "path": "doc.md"})).structured_content
         self.assertEqual(response["filesystem"]["size_bytes"], 3)
         self.assertEqual(server.inspect_file("doc.md")["filesystem"]["size_bytes"], 5)
         self.assertEqual(server.inspect_file(str(subdir / "doc.md"))["filesystem"]["size_bytes"], 3)
@@ -447,12 +446,11 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         arguments = {"source": "image.jpg", "destination": "new.jpg", "copyright": "Sample"}
         with patch.object(native, "exiftool", side_effect=fake_exiftool):
             preview = await server.mcp.call_tool("set_copyright", arguments)
-            # FastMCP returns unstructured and structured forms for successful tools.
-            _, preview = preview
+            preview = preview.structured_content
             result = await server.mcp.call_tool("set_copyright", {
                 **arguments, "preview": False, "expected_preview": preview["preview_token"],
             })
-            _, result = result
+            result = result.structured_content
         self.assertEqual(result["code"], "native_failure")
         self.assertEqual(list(self.output.iterdir()), [])
         self.assertEqual((self.input / "image.jpg").read_bytes(), b"dummy")
@@ -460,11 +458,11 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
     async def test_apply_rejects_a_changed_source(self):
         arguments = {"source": "image.jpg", "destination": "new.jpg", "copyright": "Sample"}
         with patch.object(native, "exiftool", return_value=('[{"File:FileType": "JPEG"}]', "")) as backend:
-            _, preview = await server.mcp.call_tool("set_copyright", arguments)
+            preview = (await server.mcp.call_tool("set_copyright", arguments)).structured_content
             (self.input / "image.jpg").write_bytes(b"updated")
-            _, result = await server.mcp.call_tool("set_copyright", {
+            result = (await server.mcp.call_tool("set_copyright", {
                 **arguments, "preview": False, "expected_preview": preview["preview_token"],
-            })
+            })).structured_content
         self.assertEqual(result["code"], "conflict")
         self.assertEqual(list(self.output.iterdir()), [])
         self.assertTrue(all("-overwrite_original" not in call.args[0] for call in backend.call_args_list))

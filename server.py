@@ -1,4 +1,4 @@
-"""Bounded file inspection and metadata tools served through FastMCP."""
+"""Bounded file inspection and metadata tools served through MCPServer."""
 
 import json
 import mimetypes
@@ -7,6 +7,7 @@ import shutil
 import stat
 from collections import Counter
 from datetime import datetime, timezone
+from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -32,6 +33,7 @@ from mcp_tools.native import (
 
 mcp = MetadataMCP(
     "metadata",
+    version=package_version("mcp"),
     instructions=(
         "Use list_roots for permitted local paths. Pass absolute paths or choose "
         "input_root and output_root. Call inspect_file for filesystem, "
@@ -860,8 +862,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.transport == "sse":
-        mcp.settings.host = args.host
-        mcp.settings.port = args.port
-        mcp.run(transport="sse")
+        mcp.run(transport="sse", host=args.host, port=args.port)
     else:
         mcp.run()

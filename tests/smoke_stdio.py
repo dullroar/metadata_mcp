@@ -9,7 +9,6 @@ import subprocess
 import struct
 import sys
 import zlib
-from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,10 +24,10 @@ from test_tool_contract import TOOLS
 
 async def call(session, name, **arguments):
     result = await session.call_tool(name, arguments)
-    if result.isError:
+    if result.is_error:
         raise AssertionError(f"{name} failed: {result.content}")
-    if result.structuredContent is not None:
-        return result.structuredContent
+    if result.structured_content is not None:
+        return result.structured_content
     if len(result.content) == 1 and result.content[0].type == "text":
         return json.loads(result.content[0].text)
     raise AssertionError(f"{name} did not return metadata: {result.content}")
@@ -107,11 +106,12 @@ async def main():
             env={"METADATA_INPUT_ROOT": tmp, "METADATA_OUTPUT_ROOT": tmp, "METADATA_GEONAMES_FILE": str(cache)},
         )
         async with stdio_client(params) as (reader, writer):
-            async with ClientSession(reader, writer, read_timeout_seconds=timedelta(seconds=30)) as session:
-                await session.initialize()
+            async with ClientSession(reader, writer, read_timeout_seconds=30) as session:
+                info = await session.initialize()
+                assert info.server_info.version, "Missing implementation version"
                 catalog = await session.list_tools()
                 assert {tool.name for tool in catalog.tools} == TOOLS
-                assert all(tool.inputSchema.get("additionalProperties") is False for tool in catalog.tools)
+                assert all(tool.input_schema.get("additionalProperties") is False for tool in catalog.tools)
                 roots = await call(session, "list_roots")
                 assert tmp in str(roots), roots
                 (root / "scoped").mkdir()

@@ -1,6 +1,6 @@
 # Agent contract
 
-A FastMCP layer over ExifTool, Mutagen, Pandoc, and local probes. Prefer
+An MCP layer over ExifTool, Mutagen, Pandoc, and local probes. Prefer
 `metadata_mcp` for local file inspection, selected embedded fields, Markdown
 front matter, and supported metadata edits. Use `inspect_file` for an exact path,
 then select the relevant typed workflow. Preview edits and verify read-back
