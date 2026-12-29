@@ -23,6 +23,23 @@ def _usb(kernel, letter):
         kernel.CloseHandle(w.HANDLE(handle))
 
 
+def profile_path(path):
+    """Expand only the current profile's verified 8.3 prefix, never a child alias."""
+    profile = os.getenv("USERPROFILE")
+    if not profile or "~" not in str(path):
+        return path
+    home = type(path)(profile)
+    if not home.is_absolute() or len(home.drive) != 2 or not home.parts[1:]:
+        return path
+    buf = c.create_unicode_buffer(32768)
+    length = c.windll.kernel32.GetShortPathNameW(str(home), buf, len(buf))
+    if 0 < length < len(buf):
+        short = type(path)(buf.value)
+        if path.is_relative_to(short):
+            return home / path.relative_to(short)
+    return path
+
+
 def volumes():
     kernel = c.windll.kernel32
     drives = {}
@@ -42,6 +59,9 @@ def volumes():
             external = letter != "C" and name != os.getenv("SystemDrive", "C:").upper()
             drives[letter] = "usb" if external and (kind == 2 or _usb(kernel, letter)) else "local"
     roots = {k: os.getenv(k) for k in ("USERPROFILE", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA")}
+    for key, value in roots.items():
+        if value and value[0].upper() in drives:
+            roots[key] = str(profile_path(PureWindowsPath(value)))
     return drives, roots
 
 

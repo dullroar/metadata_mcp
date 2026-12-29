@@ -95,6 +95,13 @@ def publish(src, dest, *, dir_fd=None):
             raise OSError(code, os.strerror(code))
 
 
+def _profile(path):
+    if os.name == "nt":
+        import mcp_windows
+        return mcp_windows.profile_path(path)
+    return path
+
+
 def _under(path, parent):
     return path == parent or path.is_relative_to(parent)
 
@@ -327,7 +334,7 @@ def _init(ctx):
         candidates.append(("temp", Path("/tmp")))
     for name in ("TMPDIR", "TEMP", "TMP"):
         if os.getenv(name):
-            candidates.append(("temp", Path(os.environ[name])))
+            candidates.append(("temp", _profile(Path(os.environ[name]))))
     mounts = ctx["mounts"]
     letters = {_drvfs(r): p for p, r in mounts.items() if _drvfs(r)}
     if os.name == "nt" or letters and os.getenv("MCP_WSL_WINDOWS_PYTHON"):
@@ -381,7 +388,7 @@ def _operation(fn):
 @_operation
 def check(ctx, path, *, output=False, discover=False):
     """Screen a candidate within an already authorized tree. See locate for grants."""
-    path = Path(path)
+    path = _profile(Path(path))
     _inspect(path, ctx, output, discover)
     resolved = path.resolve()
     if resolved != path:
@@ -391,7 +398,7 @@ def check(ctx, path, *, output=False, discover=False):
 def _bases(ctx, roots):
     if roots is None:
         return ctx["roots"]
-    result = [Path(p).absolute() for p in roots]
+    result = [_profile(Path(p).absolute()) for p in roots]
     ctx.setdefault("binds", set()).update(result)
     if not result or not all(_permitted_root(p, ctx, configured=True) or p in ctx["external"] for p in result):
         raise Denied()
@@ -414,7 +421,7 @@ def _path(raw, base):
         raise Denied()
     if p.parts and p.parts[0] == "~":
         return Path.home().joinpath(*p.parts[1:])
-    return base / p
+    return _profile(base / p)
 
 
 @_operation

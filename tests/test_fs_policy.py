@@ -13,9 +13,22 @@ class StoragePolicy(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.child = self.root / "child"
         self.child.mkdir()
+
+    def test_only_verified_profile_prefix_expands(self):
+        from mcp_windows import profile_path
+        def short_name(path, buf, size):
+            buf.value = "C:/Users/PROFIL~1"
+            return len(buf.value)
+        with patch.dict(os.environ, USERPROFILE="C:/Users/Profile Name"), \
+                patch("mcp_windows.c.windll", create=True) as dll:
+            dll.kernel32.GetShortPathNameW.side_effect = short_name
+            path = PureWindowsPath("C:/Users/PROFIL~1/CHILD~1")
+            self.assertEqual(profile_path(path), PureWindowsPath("C:/Users/Profile Name/CHILD~1"))
+            other = PureWindowsPath("C:/Users/OTHER~1/x")
+            self.assertEqual(profile_path(other), other)
 
     def test_scoped_paths(self):
         with fs.scope(input_root=str(self.child), output_root=str(self.root)):
