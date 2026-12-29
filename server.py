@@ -21,6 +21,7 @@ from mcp_tools.expanded import (
     InconsistentField, Manifest, Offset, SensitiveField, metadata_manifest, normalize_capture_plan,
     read_inconsistencies, sensitive_report,
 )
+from mcp_tools.places import PLACE_TAGS, attach_places, private_point
 from mcp_tools.workflows import ScanDepth, audit, compare, export_csv, field_status, scan
 from mcp_tools.native import (
     DEFAULT_FIELDS, FieldName, PreviewToken, SetOperation, Text, WriteField,
@@ -458,13 +459,18 @@ _DATE_EVIDENCE = {
 
 @mcp.tool(structured_output=True)
 @fs.scoped
-def read_date_manifest(records: Annotated[list[DateInput], Field(min_length=1, max_length=10)]) -> dict[str, Any]:
-    """Read fixed date, offset and model tags by source ID. Return evidence without choosing dates."""
+def read_date_manifest(
+    records: Annotated[list[DateInput], Field(min_length=1, max_length=10)], include_place: bool = False,
+) -> dict[str, Any]:
+    """Read dates by source ID. Opt into approximate offline place labels. Never returns coordinates."""
     from time import monotonic
 
     if len({item.source_id for item in records}) != len(records):
         return BoundaryError("invalid_argument", "Source IDs must be distinct.").result()
     selectors = tuple(tag for group in _DATE_EVIDENCE.values() for tag in group)
+    pending = []
+    if include_place:
+        selectors += PLACE_TAGS
     results = []
     deadline = request_deadline()
     for item in records:
@@ -491,11 +497,14 @@ def read_date_manifest(records: Annotated[list[DateInput], Field(min_length=1, m
                 raise BoundaryError("limit_exceeded", "Too many date values.")
             row.update(status="incomplete" if data.get("Warning") else "ok",
                        filesystem_modified_ns=after.st_mtime_ns, observations=observations)
+            if include_place:
+                pending.append((row, private_point(data)))
         except BoundaryError as exc:
             row.update(status="error", code=exc.code)
         except OSError:
             row.update(status="error", code="unreadable")
         results.append(row)
+    attach_places(pending)
     return response_within_limit({"results": results})
 
 
@@ -762,7 +771,7 @@ def inventory_document_metadata(
 @mcp.tool()
 def version() -> str:
     """Return the metadata_mcp server version."""
-    return "2.5.0"
+    return "2.6.0"
 
 
 if __name__ == "__main__":

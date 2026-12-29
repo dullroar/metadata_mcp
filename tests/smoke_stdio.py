@@ -99,9 +99,12 @@ async def main():
             "AAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCOAL+Lf//Z"
         ))
 
+        cache = root / "cities.txt"
+        cache.write_text("1\tTest City\tTest City\t\t1.25\t-2.5\tP\tPPL\tXX\t\t\t\t\t\t1\t\t0\tUTC\t2026-01-01\n",
+                         encoding="utf-8")
         params = StdioServerParameters(
             command=sys.executable, args=[str(server)],
-            env={"METADATA_INPUT_ROOT": tmp, "METADATA_OUTPUT_ROOT": tmp},
+            env={"METADATA_INPUT_ROOT": tmp, "METADATA_OUTPUT_ROOT": tmp, "METADATA_GEONAMES_FILE": str(cache)},
         )
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer, read_timeout_seconds=timedelta(seconds=30)) as session:
@@ -149,6 +152,14 @@ async def main():
                     "latitude": 1.25, "longitude": -2.5, "altitude": -3.5,
                 }
                 await apply_preview(session, "set_gps", **gps)
+                source = [{"path": "geo.jpg", "source_id": "synthetic"}]
+                default = await call(session, "read_date_manifest", records=source)
+                assert "place" not in default["results"][0], default
+                result = await call(session, "read_date_manifest", records=source, include_place=True)
+                place = result["results"][0]["place"]
+                assert place == {"status": "approximate", "geoname_id": "1", "label": "Test City",
+                                 "country": "XX", "timezone": "UTC"}, result
+                assert not any(s in json.dumps(result) for s in ("GPS", "Latitude", "Longitude", "1.25", "-2.5")), result
                 location = await call(session, "read_metadata", path="geo.jpg", fields=["location"])
                 assert location["fields"]["location"]["status"] == "present", location
                 assert all("value" not in item for item in location["fields"]["location"]["observations"]), location
