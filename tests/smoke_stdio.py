@@ -461,6 +461,16 @@ async def check_inconsistency_and_dates(root, session):
         '<!doctype html><html><head><meta name="author" content="First fixture">'
         '<meta name="author" content="Second fixture"></head><body></body></html>\n', encoding="utf-8",
     )
+    # MCP-14 preserves exact values and per-source failures.
+    evidence = await call(session, "read_date_manifest", records=[
+        {"path": "dates/match.jpg", "source_id": "asset-1"},
+        {"path": "absent.jpg", "source_id": "asset-2"},
+    ])
+    good, bad = evidence["results"]
+    assert good["source_id"] == "asset-1" and bad["status"] == "error", evidence
+    raw = {item["source"]: item["raw"] for item in good["observations"]}
+    assert raw["ExifIFD:OffsetTimeOriginal"] == "+02:00", evidence
+    assert raw["ExifIFD:SubSecTimeOriginal"] == "00120", evidence
     request = {"directory": "dates", "fields": ["capture_date", "creator"]}
     audit = await call(session, "find_inconsistent_metadata", **request)
     assert audit == await call(session, "find_inconsistent_metadata", **request)

@@ -11,7 +11,7 @@ import server
 from mcp_tools import boundary, native
 
 TOOLS = {
-    "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
+    "read_date_manifest", "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
     "set_copyright", "set_author", "set_description", "copy_metadata", "set_gps",
     "strip_metadata", "version", "find_missing_metadata", "audit_metadata",
     "compare_metadata", "export_metadata_csv",
@@ -70,6 +70,18 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
             except OSError as exc:
                 self.skipTest(str(exc))
             self.assertEqual(server.inspect_file("outside", root_id="external")["code"], "invalid_argument")
+
+    async def test_mcp_14_fixed_date_manifest(self):
+        items = [server.DateInput(path="image.jpg", source_id="one"),
+                 server.DateInput(path="absent.jpg", source_id="two")]
+        raw = {"QuickTime:CreateDate": "0000:00:00 00:00:00", "IFD0:Model": "scan",
+               "GPS:GPSLatitude": "never return"}
+        with patch.object(server, "query", return_value=raw):
+            result = server.read_date_manifest(items)
+        self.assertNotIn("never return", str(result))
+        self.assertIn("0000:00:00", str(result))
+        self.assertEqual([r["status"] for r in result["results"]], ["ok", "error"])
+        self.assertEqual(server.read_date_manifest(items[:1] * 2)["code"], "invalid_argument")
 
     async def test_discovery_has_exact_names_and_closed_schemas(self):
         catalog = {tool.name: tool.inputSchema for tool in await server.mcp.list_tools()}
