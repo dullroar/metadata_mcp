@@ -79,6 +79,28 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
 | `version` | Identify the server before reporting a result. `{}` | Takes no arguments. Returns the server version string. The tool rejects extra arguments. |
 
+## Date evidence diagnostics
+
+MCP-37 separates read coverage from the usability of each observation in
+`read_date_manifest`. Check the source ID and row status first.
+
+- `error` has a per-file `code`. A native warning gives `incomplete` with
+  `native_warning` in `reason_codes`. The server withholds the warning text.
+  A read without a warning gives `ok`. Both kinds of read can return usable
+  observations. A warning alone does not identify a faulty field.
+- `unavailable_fields` lists selectors for which the reader returned no value.
+  Each entry gives `not_observed` for an ordinary read or `incomplete_read`
+  when a warning limits coverage. Some selectors apply only to other formats.
+- Each observation keeps `role`, `source` and `raw`. An `accepted` status
+  indicates a usable individual value. Check agreement and time zones before
+  combining values. An `unavailable` status gives a `code` of `invalid_date`,
+  `invalid_offset`, `invalid_fraction`, `invalid_model` or `multiple_values`
+  for duplicate values of a tag in one native group. The row also lists
+  these codes once in `reason_codes`.
+- For accepted fractions, use the `digits` string and `precision` digit count.
+  For example, numeric `961` and text `"004"` both give precision 3. Their
+  values represent 961 and 4 milliseconds respectively. Keep leading zeros.
+
 ## Offline place hints for date manifests
 
 For MCP-30, pass `include_place: true` to `read_date_manifest`. Only this opt-in
