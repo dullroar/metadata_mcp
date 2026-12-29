@@ -11,9 +11,10 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+import mcp_fs_policy as fs
 from mcp_tools.boundary import (
     BoundaryError, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, read_roots, MetadataMCP, PathInput, check_selection,
-    local_path, response_within_limit, request_deadline, run_command,
+    configured_roots, local_path, response_within_limit, request_deadline, run_command,
 )
 from mcp_tools.documents import DOCUMENT_KEYS, read_document
 from mcp_tools.expanded import (
@@ -29,7 +30,8 @@ from mcp_tools.native import (
 mcp = MetadataMCP(
     "metadata",
     instructions=(
-        "Use root-relative local paths. Call inspect_file for filesystem, "
+        "Use list_roots for permitted local paths. Pass absolute paths or choose "
+        "input_root and output_root. Call inspect_file for filesystem, "
         "content type and Git context. Use read_document_attributes for Markdown "
         "or HTML semantics and read_metadata for selected embedded fields. "
         "Preview writes before applying them to a new destination."
@@ -234,6 +236,10 @@ def _parse_git_blame(output: str) -> list[dict]:
 
 def _git_info(file_path: Path, blame_start_line: int | None, blame_end_line: int | None) -> dict:
     """Gather read-only Git context for a file, optionally including bounded blame."""
+    # Avoid interpreting Git configuration from automatically discovered drives.
+    trusted = configured_roots() or [Path.home()]
+    if not any(file_path.is_relative_to(base) for base in trusted):
+        return {"status": "skipped", "reason": "outside_git_scope"}
     start_directory = file_path if file_path.is_dir() else file_path.parent
     rc, stdout, stderr, error = _run_readonly_command(
         [_GIT, "-C", str(start_directory), "rev-parse", "--show-toplevel"]
@@ -244,6 +250,8 @@ def _git_info(file_path: Path, blame_start_line: int | None, blame_end_line: int
         return {"status": "not_repository", "reason": "Path is not inside a Git work tree"}
 
     repo_root = stdout.strip()
+    if not any(Path(repo_root).is_relative_to(base) for base in trusted):
+        return {"status": "skipped", "reason": "outside_git_scope"}
     relative_path = os.path.relpath(file_path, repo_root)
     branch_rc, branch_stdout, _, _ = _run_readonly_command(
         [_GIT, "-C", repo_root, "symbolic-ref", "--quiet", "--short", "HEAD"]
@@ -312,6 +320,15 @@ def _git_info(file_path: Path, blame_start_line: int | None, blame_end_line: int
 
 
 @mcp.tool(structured_output=True)
+def list_roots() -> dict[str, Any]:
+    """Discover permitted local input and output roots. Use capabilities for read-only aliases."""
+    try:
+        return response_within_limit(fs.list_roots(inputs=configured_roots(), outputs=configured_roots(output=True)))
+    except (BoundaryError, fs.Denied) as exc:
+        return BoundaryError(exc.code, str(exc)).result()
+
+
+@mcp.tool(structured_output=True)
 def capabilities() -> dict[str, Any]:
     """List configured aliases and effective inspection limits without host paths."""
     try:
@@ -325,13 +342,14 @@ def capabilities() -> dict[str, Any]:
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def inspect_file(
     path: PathInput,
     blame_start_line: LineNumber | None = None,
     blame_end_line: LineNumber | None = None,
     root_id: PathInput = "default",
 ) -> dict[str, Any]:
-    """Inspect one root-relative path. Optional Git blame covers at most 100 lines."""
+    """Inspect one exact local path. Optional Git blame covers at most 100 lines."""
     try:
         if blame_start_line is not None or blame_end_line is not None:
             if (
@@ -378,6 +396,7 @@ def inspect_file(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def read_document_attributes(
     path: PathInput,
     source_format: DocumentReader | None = None,
@@ -406,6 +425,7 @@ def read_document_attributes(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def read_metadata(path: PathInput, fields: MetadataFields | None = None, root_id: PathInput = "default") -> dict[str, Any]:
     """Read a bounded selection of canonical embedded fields from one file."""
     try:
@@ -437,6 +457,7 @@ _DATE_EVIDENCE = {
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def read_date_manifest(records: Annotated[list[DateInput], Field(min_length=1, max_length=10)]) -> dict[str, Any]:
     """Read fixed date, offset and model tags by source ID. Return evidence without choosing dates."""
     from time import monotonic
@@ -485,6 +506,7 @@ def _metadata_selection(fields):
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def find_missing_metadata(directory: PathInput, depth: ScanDepth = 0) -> dict[str, Any]:
     """Find files with no non-empty copyright notice across checked sources."""
     try:
@@ -506,6 +528,7 @@ def find_missing_metadata(directory: PathInput, depth: ScanDepth = 0) -> dict[st
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def audit_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: MetadataFields | None = None,
 ) -> dict[str, Any]:
@@ -519,6 +542,7 @@ def audit_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def compare_metadata(
     left: PathInput, right: PathInput, fields: MetadataFields | None = None,
 ) -> dict[str, Any]:
@@ -535,6 +559,7 @@ def compare_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def export_metadata_csv(
     directory: PathInput, destination: PathInput, depth: ScanDepth = 0,
     fields: MetadataFields | None = None, preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -557,6 +582,7 @@ def _write_patch(source, destination, operations, preview, expected_preview):
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def write_metadata(
     source: PathInput, destination: PathInput, operations: Operations,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -566,6 +592,7 @@ def write_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_copyright(
     source: PathInput, destination: PathInput, copyright: Text,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -576,6 +603,7 @@ def set_copyright(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_author(
     source: PathInput, destination: PathInput, author: Text,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -586,6 +614,7 @@ def set_author(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_description(
     source: PathInput, destination: PathInput, description: Text,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -596,6 +625,7 @@ def set_description(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def copy_metadata(
     donor: PathInput, source: PathInput, destination: PathInput, fields: WriteFields,
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -621,6 +651,7 @@ def copy_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def set_gps(
     source: PathInput, destination: PathInput, latitude: Latitude, longitude: Longitude,
     altitude: Altitude | None = None,
@@ -638,6 +669,7 @@ def set_gps(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def strip_metadata(
     source: PathInput, destination: PathInput, profile: Literal["photo_location_and_serials"],
     preview: bool = True, expected_preview: PreviewToken | None = None,
@@ -650,6 +682,7 @@ def strip_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def find_inconsistent_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: InconsistentFields | None = None,
 ) -> dict[str, Any]:
@@ -664,6 +697,7 @@ def find_inconsistent_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def audit_sensitive_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: SensitiveFields | None = None,
     include_values: bool = False,
@@ -678,6 +712,7 @@ def audit_sensitive_metadata(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def normalize_metadata_dates(
     source: PathInput, destination: PathInput, source_offset: Offset | None = None,
     target_timezone: Literal["UTC"] = "UTC",
@@ -693,6 +728,7 @@ def normalize_metadata_dates(
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def apply_metadata_manifest(records: Manifest, preview: bool = True) -> dict[str, Any]:
     """Preview or apply an ordered batch of verified metadata patches."""
     try:
@@ -702,6 +738,7 @@ def apply_metadata_manifest(records: Manifest, preview: bool = True) -> dict[str
 
 
 @mcp.tool(structured_output=True)
+@fs.scoped
 def inventory_document_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: DocumentFields | None = None,
 ) -> dict[str, Any]:
@@ -725,7 +762,7 @@ def inventory_document_metadata(
 @mcp.tool()
 def version() -> str:
     """Return the metadata_mcp server version."""
-    return "2.4.0"
+    return "2.5.0"
 
 
 if __name__ == "__main__":

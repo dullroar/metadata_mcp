@@ -8,6 +8,8 @@
 !requirements.txt
 !controls.toml
 !server.py
+!mcp_fs_policy.py
+!mcp_windows.py
 !mcp_tools/**
 !docs/**
 !memory/**

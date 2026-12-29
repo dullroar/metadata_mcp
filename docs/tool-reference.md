@@ -10,16 +10,30 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 
 ## Shared inputs and results
 
-- Use local paths relative to `METADATA_INPUT_ROOT` for inputs and to
-  `METADATA_OUTPUT_ROOT` for destinations. Each root defaults to the server's
-  working directory. Use forward slashes. Paths are limited to 1,024 UTF-8
-  bytes. The server rejects absolute paths, globs, native option syntax,
-  parent traversal, and symlinks that escape the root. The destination parent
-  must exist.
+- Call `list_roots` to discover the current local roots. Supply a permitted
+  absolute path, or use a relative path under the home directory. Pass
+  `input_root` and `output_root` to select narrower directories for one
+  request, including all manifest records. For example, call `inspect_file`
+  with `{"input_root":"/tmp/photos","path":"sample.jpg"}` if that folder
+  exists and is permitted. A selected directory cannot expand access.
+- An administrator can restrict each direction with `METADATA_INPUT_ROOT`
+  and `METADATA_OUTPUT_ROOT`. Use existing absolute directories. Each path
+  allows up to 1,024 UTF-8 bytes. The server rejects globs, option syntax,
+  parent traversal and links outside the selected root. Create the
+  destination parent in advance.
+- Hidden entries are excluded by default. Use `include_hidden` to select
+  ordinary hidden content. Protected files remain unavailable. Set
+  `allow_hydration` only for a deliberate cloud download. Writes in AppData
+  require `allow_appdata_write`. Keep the same scope for preview and apply.
+  The server binds the preview to the resolved source and destination.
+- The Git probe runs only in the home directory or an explicitly configured
+  input directory. Auto-discovered external paths return `outside_git_scope`.
 - A scan takes a `directory` and optional `depth` from 0 to 2. At depth 0 it
   scans files directly in the directory. It returns results in path order.
   It visits up to 500 entries and processes up to 100 files and 256 MiB per
-  scan. Check `limits` and `unprocessed` for incomplete coverage.
+  scan. Check `limits` and `unprocessed` for incomplete coverage. Scans
+  skip online-only files and report `hydration_required`. To read an
+  online-only file, use an exact path and enable `allow_hydration`.
 - General metadata selections take 1 to 8 distinct `fields`. The default is
   `copyright`, `creator`, `description`, and `title`. Other choices are
   `subject`, `date`, `capture_date`, `language`, `keywords`, `camera_model`,
@@ -56,6 +70,7 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 
 | Tool | Use this when and example arguments | Defaults, result, and compatibility |
 | --- | --- | --- |
+| `list_roots` | Discover permitted local roots. `{}` | Reports current input and output locations. |
 | `capabilities` | Discover aliases, limits and version. `{}` | Does not disclose configured paths. |
 | `read_date_manifest` | MCP-14 reads selected dates. `{"records":[{"source_id":"asset","root_id":"default","path":"photo.jpg"}]}` | Supply 1–10 distinct IDs per call. JPEG, TIFF, PNG, WEBP, PDF and MP4 use fixed ExifTool fields. Preserve group names, values, offsets, fractions and model. Check each result. Keep filesystem modification separate. For ZIP members use a verified temporary copy and retain the occurrence ID. The server does not choose an event date. |
 | `inspect_file` | Get file type and Git context before choosing a metadata reader. `{"path":"original.png"}` | Takes an exact file or directory. Returns path, filesystem, content type, and Git sections. Missing files and unavailable probes can have separate section statuses. Blame is off by default. To request it, supply both `blame_start_line` and `blame_end_line` as positive inclusive bounds covering at most 100 lines. Invalid bounds return `invalid_argument`. |
@@ -120,7 +135,7 @@ for field sources and limitations.
 | --- | --- |
 | `help()` | Use MCP `tools/list` for live methods and schemas. |
 | `exiftool_passthrough(arguments=...)` | Use `read_metadata` with canonical fields, a typed write tool, or a bounded scan. Report any missing workflow with the format, field, and expected result. |
-| A glob, an absolute path, or `recursive=true` | Use exact root-relative paths, a directory scan with bounded `depth`, or an explicit `apply_metadata_manifest` for supported batch patches. |
+| A glob or `recursive=true` | Use exact local paths, a directory scan with bounded `depth`, or an explicit `apply_metadata_manifest` for supported batch patches. |
 | An all-tag read or `include_full_metadata=true` | Select bounded fields in `read_metadata` or `read_document_attributes`. For document reads, omit `source_format` to infer a supported reader. |
 | An in-place edit, arbitrary `tags`, or `copy_metadata(source, dest, only)` | Preview a new derivative. Pass explicit `source` and `destination` and use structured `operations` for a general patch. A copy uses `donor` for the metadata origin, `source` for the asset to edit, and `fields` for the canonical selection. |
 | `set_gps` with coordinate or altitude reference flags | Pass signed numbers. Negative coordinates mean south or west. Negative altitude means below sea level. |

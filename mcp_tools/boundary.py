@@ -15,6 +15,8 @@ from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
+import mcp_fs_policy as fs
+
 PathInput = Annotated[str, Field(min_length=1, max_length=1024)]
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
@@ -43,7 +45,11 @@ class MetadataMCP(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
         for tool in tools:
-            tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
+            properties = dict(tool.inputSchema["properties"])
+            for key in ("input_root", "output_root"):
+                if key in properties:
+                    properties[key] = {**properties[key], "minLength": 1, "maxLength": 1024}
+            tool.inputSchema = {**tool.inputSchema, "properties": properties, "additionalProperties": False}
         return tools
 
     async def call_tool(self, name, arguments):
@@ -71,6 +77,7 @@ def read_roots() -> dict[str, Path]:
                 raise ValueError
             if not isinstance(value, str) or not Path(value).is_absolute():
                 raise ValueError
+            fs.check(Path(value))
             root = Path(value).resolve(strict=True)
             if not root.is_dir():
                 raise ValueError
@@ -78,6 +85,16 @@ def read_roots() -> dict[str, Path]:
         return roots
     except (ValueError, OSError, RuntimeError) as exc:
         raise BoundaryError("invalid_argument", "Invalid read root configuration.") from exc
+
+
+def configured_roots(*, output: bool = False) -> list[Path] | None:
+    """An explicit legacy root restricts the selected direction."""
+    value = os.environ.get("METADATA_OUTPUT_ROOT" if output else "METADATA_INPUT_ROOT")
+    if value is None:
+        return None
+    if not value or not Path(value).is_absolute():
+        raise BoundaryError("invalid_argument", "The configured root must be an absolute directory.")
+    return [Path(value)]
 
 
 def local_path(
@@ -89,37 +106,31 @@ def local_path(
     max_bytes: int | None = MAX_FILE_BYTES,
     root_id: str = "default",
 ) -> tuple[Path, Path]:
-    """Return the submitted and resolved paths within the configured root."""
-    parts = value.split("/")
-    if len(value.encode("utf-8", errors="surrogatepass")) > 1024 or not all(map(safe_component, parts)):
-        raise BoundaryError("invalid_argument", "Supply a root-relative local path without option syntax.")
-
-    root_key = "METADATA_OUTPUT_ROOT" if output else "METADATA_INPUT_ROOT"
+    """Return the submitted and resolved paths inside this call's scope."""
+    if not value or len(value.encode("utf-8", errors="surrogatepass")) > 1024:
+        raise BoundaryError("invalid_argument", "Supply a bounded local path.")
+    if root_id == "default":
+        roots = configured_roots(output=output)
+    elif output:
+        raise BoundaryError("permission_denied", "Named roots are read-only.")
+    else:
+        aliases = read_roots()
+        if root_id not in aliases:
+            raise BoundaryError("unknown_root", "Unknown input root.")
+        roots = [aliases[root_id]]
     try:
-        if root_id == "default":
-            root = Path(os.environ.get(root_key, ".")).resolve(strict=True)
-        elif output:
-            raise BoundaryError("permission_denied", "Named roots are read-only.")
-        else:
-            roots = read_roots()
-            if root_id not in roots:
-                raise BoundaryError("unknown_root", "Unknown input root.")
-            root = roots[root_id]
-        if not root.is_dir():
-            raise OSError
-    except (OSError, RuntimeError) as exc:
-        raise BoundaryError("invalid_argument", "The configured root is not a local directory.") from exc
-    path = root.joinpath(*parts)
-
-    try:
+        root, relative = fs.locate(value, roots=roots, output=output)
+        if not all(map(safe_component, relative.parts)):
+            raise BoundaryError("invalid_argument", "The path contains option syntax.")
+        path = root / relative
         resolved = path.resolve()
         if not resolved.is_relative_to(root):
             raise BoundaryError("invalid_argument", "The path resolves outside the configured root.")
         if not all(map(safe_component, resolved.relative_to(root).parts)):
             raise BoundaryError("invalid_argument", "The resolved path contains option syntax.")
+        if root_id == "default" and any(resolved.is_relative_to(folder) for folder in read_roots().values()):
+            raise BoundaryError("permission_denied", "Use the read-only alias for this path.")
         if output:
-            if any(resolved.is_relative_to(folder) for folder in read_roots().values()):
-                raise BoundaryError("permission_denied", "The destination is in a read-only root.")
             if path.is_symlink() or (
                 path.exists() and (not allow_existing or not path.is_file())
             ):
@@ -132,6 +143,9 @@ def local_path(
                 raise BoundaryError("invalid_argument", "The path must name a regular file.")
             if stat.S_ISREG(info.st_mode) and max_bytes is not None and info.st_size > max_bytes:
                 raise BoundaryError("limit_exceeded", "The input exceeds the file size limit.")
+    except fs.Denied as exc:
+        code = "invalid_argument" if exc.code in {"path_denied", "link"} else exc.code
+        raise BoundaryError(code, str(exc)) from exc
     except PermissionError as exc:
         raise BoundaryError("permission_denied", "Access denied.") from exc
     except FileNotFoundError as exc:

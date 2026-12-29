@@ -122,10 +122,10 @@ These are proposed implementation limits for the measured backend features.
 They are server policy limits. The native engines can have different limits.
 
 - All files are local regular files, except directory inputs to inspection and
-  scans. Paths are root-relative UTF-8 strings of up to 1,024 bytes. Use fixed
+  scans. Paths can be absolute or relative, up to 1,024 UTF-8 bytes. Use fixed
   extension and signature rules. Supply no globs. Scan at most two levels
   below the root (default zero), at most 500 entries visited, and at most 100
-  files processed. Sort by root-relative path. Report limit hits and
+  files processed. Sort by path. Report limit hits and
   unprocessed files. Use at most two concurrent backend calls, a five-second
   per-call deadline, a 60-second request deadline, and a 1 MiB native output cap.
   Limit source size to 64 MiB per file and 256 MiB per request. Limit Pandoc

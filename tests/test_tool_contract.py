@@ -11,7 +11,7 @@ import server
 from mcp_tools import boundary, native
 
 TOOLS = {
-    "read_date_manifest", "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
+    "list_roots", "read_date_manifest", "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
     "set_copyright", "set_author", "set_description", "copy_metadata", "set_gps",
     "strip_metadata", "version", "find_missing_metadata", "audit_metadata",
     "compare_metadata", "export_metadata_csv",
@@ -87,6 +87,11 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         catalog = {tool.name: tool.inputSchema for tool in await server.mcp.list_tools()}
         self.assertEqual(set(catalog), TOOLS)
         self.assertTrue(all(schema["additionalProperties"] is False for schema in catalog.values()))
+        for tool in TOOLS - {"version", "capabilities", "list_roots"}:
+            self.assertLessEqual(
+                {"input_root", "output_root", "include_hidden", "allow_hydration", "allow_appdata_write"},
+                set(catalog[tool]["properties"]), tool,
+            )
         operation = catalog["write_metadata"]["$defs"]["SetOperation"]
         self.assertIs(operation["additionalProperties"], False)
         self.assertEqual(operation["properties"]["field"]["enum"], ["copyright", "creator", "description", "title"])
@@ -107,12 +112,88 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         server_native.assert_not_called()
         exif_native.assert_not_called()
 
+    async def test_call_scope_narrows_roots_and_does_not_leak(self):
+        subdir = self.input / "inbox"
+        subdir.mkdir()
+        (subdir / "doc.md").write_bytes(b"new")
+        _, response = await server.mcp.call_tool("inspect_file", {"input_root": str(subdir), "path": "doc.md"})
+        self.assertEqual(response["filesystem"]["size_bytes"], 3)
+        self.assertEqual(server.inspect_file("doc.md")["filesystem"]["size_bytes"], 5)
+        self.assertEqual(server.inspect_file(str(subdir / "doc.md"))["filesystem"]["size_bytes"], 3)
+        await self.assert_rejected("read_metadata", {
+            "input_root": str(subdir), "path": str(self.input / "image.jpg"),
+        })
+        await self.assert_rejected("read_metadata", {"input_root": str(self.output), "path": "image.jpg"})
+
+    async def test_scans_skip_hidden_and_protected_paths(self):
+        subdir = self.input / "inbox"
+        subdir.mkdir()
+        for name in ("public.bin", ".draft.bin", ".env"):
+            (subdir / name).write_bytes(b"item")
+        for name in (".ssh", ".notes"):
+            (subdir / name).mkdir()
+            (subdir / name / "nested.bin").write_bytes(b"nested")
+        result = server.inventory_document_metadata(".", depth=1, input_root=str(subdir))
+        self.assertEqual([entry["path"] for entry in result["files"]], ["public.bin"])
+        self.assertEqual(server.inspect_file(".draft.bin", input_root=str(subdir))["status"], "error")
+        self.assertEqual(server.inspect_file(".draft.bin", include_hidden=True, input_root=str(subdir))
+                         ["filesystem"]["size_bytes"], 4)
+        self.assertEqual(server.inspect_file(".env", include_hidden=True, input_root=str(subdir))["status"], "error")
+        result = server.inventory_document_metadata(".", depth=1, input_root=str(subdir), include_hidden=True)
+        self.assertNotIn(".ssh", str(result))
+        self.assertNotIn(".env", str(result))
+
+    async def test_discovery_does_not_silently_report_offline_files_as_complete(self):
+        check = server.fs.check
+
+        def offline(path, **kwargs):
+            if path.name == "image.jpg":
+                raise server.fs.Denied("hydration_required")
+            check(path, **kwargs)
+
+        with patch.object(server.fs, "check", side_effect=offline):
+            report = server.inventory_document_metadata(".", allow_hydration=True)
+            self.assertEqual(report["status"], "incomplete")
+            self.assertIn("hydration_required", report["limits"])
+            self.assertNotIn("image.jpg", str(report["files"]))
+
+    async def test_previews_cannot_be_redirected_to_another_output_root(self):
+        folders = [self.output / name for name in ("first", "second")]
+        for path in folders:
+            path.mkdir()
+        with patch.object(native, "exiftool", return_value=('[{"File:FileType": "JPEG"}]', "")):
+            for tool, args in [
+                (server.set_copyright, {"source": "image.jpg", "destination": "new.jpg", "copyright": "Example"}),
+                (server.export_metadata_csv, {"directory": ".", "destination": "review.csv"}),
+            ]:
+                with self.subTest(tool=tool.__name__):
+                    preview = tool(**args, output_root=str(folders[0]))
+                    self.assertEqual(preview["status"], "preview", preview)
+                    apply = tool(**args, preview=False, expected_preview=preview["preview_token"],
+                                 output_root=str(folders[1]))
+                    self.assertEqual(apply["code"], "conflict", apply)
+                    self.assertEqual(list(folders[1].iterdir()), [])
+
+    async def test_read_only_alias_cannot_be_bypassed_through_a_wider_root(self):
+        import json
+        env = {"METADATA_READ_ROOTS": json.dumps({"external": str(self.input)}),
+               "METADATA_INPUT_ROOT": str(self.root), "METADATA_OUTPUT_ROOT": str(self.root)}
+        with patch.dict(os.environ, env):
+            item = str(self.input / "doc.md")
+            await self.assert_rejected("inspect_file", {"path": item}, "permission_denied")
+            await self.assert_rejected("export_metadata_csv", {
+                "directory": "output", "output_root": str(self.input), "destination": "review.csv",
+            }, "permission_denied")
+            self.assertEqual(server.inspect_file("doc.md", root_id="external")["git"]["reason"], "read_only_root")
+
     async def test_rejects_extras_raw_options_types_and_out_of_range_values(self):
         write = {"source": "image.jpg", "destination": "output.jpg"}
         operation = {"op": "set", "field": "title", "value": "Example"}
         record = {**write, "operations": [operation]}
         cases = [
             ("inspect_file", {"path": "image.jpg", "recursive": True}),
+            ("inspect_file", {"path": "image.jpg", "input_root": ""}),
+            ("inspect_file", {"path": "image.jpg", "include_hidden": "false"}),
             ("inspect_file", {"path": "image.jpg", "blame_start_line": 1, "blame_end_line": 101}),
             ("read_metadata", {"path": "image.jpg", "fields": '["title"]'}),
             ("read_metadata", {"path": "image.jpg", "fields": ["XMP:all"]}),
