@@ -30,7 +30,17 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
   fields, `title`, `creator`, `date`, `language`, `description`, `copyright`,
   and `keywords`. The Pandoc readers are `markdown` for `.md` and
   `.markdown` and `html` for `.html`, `.htm`, and `.xhtml`.
-- The file size limit is 64 MiB. Pandoc input has a 2 MiB limit. Requests
+- Call `capabilities` with no arguments to discover root aliases and limits.
+  MCP-02 adds optional `root_id` to `inspect_file` and `read_metadata`.
+  Define `METADATA_READ_ROOTS` as a JSON object such as
+  `{"external":"/data/readonly"}`. Use existing absolute directories and
+  a separate output directory. Named roots permit stat and selected embedded
+  reads only. Writes into those trees fail even under an overlapping output root.
+  Unknown aliases return `unknown_root`. Missing paths have filesystem status
+  `missing` on inspection. Access errors can return `permission_denied`.
+- MCP-01 returns stat facts above 64 MiB. It skips Git and content probes with
+  `reason=limit_exceeded`. Named inspections also skip probes.
+  The file size limit for metadata reads is 64 MiB. Pandoc input has a 2 MiB limit. Requests
   have a 60-second deadline. Native commands have a five-second deadline,
   a 1 MiB output limit, and a shared concurrency limit of two. Structured
   responses have a 128 KiB limit. A field allows up to 16 observations
@@ -46,6 +56,8 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 
 | Tool | Use this when and example arguments | Defaults, result, and compatibility |
 | --- | --- | --- |
+| `capabilities` | Discover aliases, limits and version. `{}` | Does not disclose configured paths. |
+| `read_date_manifest` | MCP-14 reads selected dates. `{"records":[{"source_id":"asset","root_id":"default","path":"photo.jpg"}]}` | Supply 1–10 distinct IDs per call. JPEG, TIFF, PNG, WEBP, PDF and MP4 use fixed ExifTool fields. Preserve group names, values, offsets, fractions and model. Check each result. Keep filesystem modification separate. For ZIP members use a verified temporary copy and retain the occurrence ID. The server does not choose an event date. |
 | `inspect_file` | Get file type and Git context before choosing a metadata reader. `{"path":"original.png"}` | Takes an exact file or directory. Returns path, filesystem, content type, and Git sections. Missing files and unavailable probes can have separate section statuses. Blame is off by default. To request it, supply both `blame_start_line` and `blame_end_line` as positive inclusive bounds covering at most 100 lines. Invalid bounds return `invalid_argument`. |
 | `read_metadata` | Check selected camera or container fields. `{"path":"sample.jpg","fields":["copyright","camera_model"]}` | Takes one file and the general field selection. Returns format, per-field status, and observations. Uses ExifTool for mapped native fields, Mutagen for supported audio, and Pandoc for Markdown. HTML reads use native fields. Unknown formats return `unsupported_format`. DOCX returns `backend_unavailable` because the supported image lacks the Archive::Zip decoder. |
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
