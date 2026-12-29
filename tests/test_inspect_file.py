@@ -80,6 +80,14 @@ class InspectFileTests(unittest.TestCase):
         self.assertEqual(content_type["detection"], "extension_fallback")
         self.assertIn("unavailable", content_type["note"])
 
+    def test_untrusted_storage_skips_git_before_discovery(self):
+        with patch.object(server, "configured_roots", return_value=None), \
+                patch.object(Path, "home", return_value=self.root / "home"), \
+                patch.object(server, "_run_readonly_command") as command:
+            git = server._git_info(self.file, None, None)
+        command.assert_not_called()
+        self.assertEqual(git, {"status": "skipped", "reason": "outside_git_scope"})
+
     def test_git_summary_status_and_last_commit(self):
         self.initialise_repo()
 

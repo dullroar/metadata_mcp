@@ -109,6 +109,12 @@ async def main():
                 catalog = await session.list_tools()
                 assert {tool.name for tool in catalog.tools} == TOOLS
                 assert all(tool.inputSchema.get("additionalProperties") is False for tool in catalog.tools)
+                roots = await call(session, "list_roots")
+                assert tmp in str(roots), roots
+                (root / "scoped").mkdir()
+                (root / "scoped" / "input.txt").write_bytes(b"scoped")
+                inspected = await call(session, "inspect_file", input_root=str(root / "scoped"), path="input.txt")
+                assert inspected["filesystem"]["size_bytes"] == 6, inspected
                 caps = await call(session, "capabilities")
                 assert caps["inspect_file"]["content_bytes"] == 64 * 1024**2, caps
                 with (Path(tmp) / "index.bin").open("wb") as stream:
