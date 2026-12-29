@@ -5,6 +5,7 @@ import mimetypes
 import os
 import shutil
 import stat
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -18,7 +19,7 @@ from mcp_tools.boundary import (
 )
 from mcp_tools.documents import DOCUMENT_KEYS, read_document
 from mcp_tools.expanded import (
-    InconsistentField, Manifest, Offset, SensitiveField, metadata_manifest, normalize_capture_plan,
+    InconsistentField, Manifest, Offset, SensitiveField, date_observation, metadata_manifest, normalize_capture_plan,
     read_inconsistencies, sensitive_report,
 )
 from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
@@ -460,6 +461,31 @@ _DATE_EVIDENCE = {
 }
 
 
+def _date_diagnostics(data):
+    # ExifTool can warn without naming a field. Never assign that warning
+    # to a present value or copy free-form native diagnostics into a response.
+    warned = bool(data.get("Warning"))
+    missing = {}
+    observations = []
+    for role, selectors in _DATE_EVIDENCE.items():
+        for selector in selectors:
+            found = [tag for tag in data if matches(tag, selector)]
+            if not found:
+                missing[selector] = "incomplete_read" if warned else "not_observed"
+            groups = Counter(tag.partition(":")[0] for tag in found)
+            for tag in found:
+                multiple = groups[tag.partition(":")[0]] > 1
+                observations.append(date_observation(role, tag, data[tag], multiple))
+    observations.sort(key=lambda item: item["source"])
+    if len(json.dumps(observations)) > 8192:
+        raise BoundaryError("limit_exceeded", "Too many date values.")
+    reasons = {item["code"] for item in observations if "code" in item}
+    if warned:
+        reasons.add("native_warning")
+    return dict(status="incomplete" if warned else "ok", observations=observations,
+                unavailable_fields=missing, reason_codes=sorted(reasons))
+
+
 def _manifest_read(item, selectors, deadline):
     from time import monotonic
 
@@ -532,14 +558,7 @@ def read_date_manifest(
         row = {"source_id": item.source_id}
         try:
             data, after = _manifest_read(item, selectors, deadline)
-            observations = [{"role": role, "source": tag, "raw": value}
-                            for tag, value in sorted(data.items())
-                            for role, tags in _DATE_EVIDENCE.items()
-                            if any(matches(tag, t) for t in tags)]
-            if len(json.dumps(observations)) > 8192:
-                raise BoundaryError("limit_exceeded", "Too many date values.")
-            row.update(status="incomplete" if data.get("Warning") else "ok",
-                       filesystem_modified_ns=after.st_mtime_ns, observations=observations)
+            row.update(filesystem_modified_ns=after.st_mtime_ns, **_date_diagnostics(data))
             if include_place:
                 pending.append((row, private_point(data)))
         except BoundaryError as exc:

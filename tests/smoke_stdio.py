@@ -495,6 +495,23 @@ async def check_inconsistency_and_dates(root, session):
     raw = {item["source"]: item["raw"] for item in good["observations"]}
     assert raw["ExifIFD:OffsetTimeOriginal"] == "+02:00", evidence
     assert raw["ExifIFD:SubSecTimeOriginal"] == "00120", evidence
+    # MCP-37 checks ExifTool numeric and zero-prefixed representations on disk.
+    samples = []
+    for digits in ("961", "004"):
+        path = root / f"fraction-{digits}.jpg"
+        shutil.copyfile(root / "sample.jpg", path)
+        edit_fixture(path, common[0], f"-ExifIFD:SubSecTimeOriginal={digits}", "-IFD0:Model=Sample camera",
+                     "-ExifIFD:OffsetTimeOriginal=+02:00")
+        samples.append({"source_id": digits, "path": path.name})
+    evidence = await call(session, "read_date_manifest", records=samples)
+    for digits, row in zip(("961", "004"), evidence["results"], strict=True):
+        fields = {v["source"]: v for v in row["observations"]}
+        for tag in ("ExifIFD:DateTimeOriginal", "ExifIFD:OffsetTimeOriginal", "IFD0:Model",
+                    "ExifIFD:SubSecTimeOriginal"):
+            assert fields[tag]["status"] == "accepted", row
+        fraction = fields["ExifIFD:SubSecTimeOriginal"]
+        assert fraction["digits"] == digits and fraction["precision"] == 3, row
+        assert str(fraction["raw"]) == digits, row
     request = {"directory": "dates", "fields": ["capture_date", "creator"]}
     audit = await call(session, "find_inconsistent_metadata", **request)
     assert audit == await call(session, "find_inconsistent_metadata", **request)

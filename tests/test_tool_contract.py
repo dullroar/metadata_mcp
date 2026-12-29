@@ -1,5 +1,6 @@
 """Verify the public tool boundary and local command limits."""
 
+import json
 import os
 import sys
 import tempfile
@@ -51,7 +52,6 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(server.read_metadata("large.bin")["code"], "limit_exceeded")
 
     async def test_mcp_02_named_roots(self):
-        import json
         env = {"METADATA_READ_ROOTS": json.dumps({"external": str(self.output)})}
         with patch.dict(os.environ, env):
             (self.output / "item").write_bytes(b"sample")
@@ -82,6 +82,49 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("0000:00:00", str(result))
         self.assertEqual([r["status"] for r in result["results"]], ["ok", "error"])
         self.assertEqual(server.read_date_manifest(items[:1] * 2)["code"], "invalid_argument")
+
+    async def test_date_warnings_preserve_valid_fields_and_precision(self):
+        items = [server.DateInput(path="image.jpg", source_id="one")]
+        for raw in (961, "004", "00120", 0):
+            row = {"File:FileType": "JPEG", "ExifTool:Warning": "private warning text",
+                   "SourceFile": "private file", "IFD0:Model": "Example model",
+                   "ExifIFD:DateTimeOriginal": "2026:01:02 00:04:05", "ExifIFD:OffsetTimeOriginal": "+02:00",
+                   "ExifIFD:SubSecTimeOriginal": raw}
+            with patch.object(native, "exiftool", return_value=(json.dumps([row]), "private stderr")):
+                result = server.read_date_manifest(items)["results"][0]
+            self.assertNotIn("private", str(result))
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["reason_codes"], ["native_warning"])
+            self.assertEqual(result["unavailable_fields"]["XMP-exif:DateTimeOriginal"], "incomplete_read")
+            self.assertNotIn("ExifIFD:DateTimeOriginal", result["unavailable_fields"])
+            self.assertEqual(len(result["observations"]), 4)
+            self.assertTrue(all(v["status"] == "accepted" for v in result["observations"]))
+            fraction, = (v for v in result["observations"] if v["role"] == "fraction")
+            self.assertEqual((fraction["raw"], fraction["digits"], fraction["precision"]),
+                             (raw, str(raw), len(str(raw))))
+
+    async def test_date_diagnostics_distinguish_alternatives_and_duplicate_native_values(self):
+        items = [server.DateInput(path="image.jpg", source_id="one")]
+        raw = {"ExifIFD:DateTimeOriginal": "2026:01:02 00:04:05", "XMP-exif:DateTimeOriginal": "2026-02-30",
+               "ExifIFD:OffsetTimeOriginal": "+14:30", "IFD0:Model": " ",
+               "ExifIFD:SubSecTimeOriginal": True, "ExifIFD:CreateDate": "2020:01:01 10:00:00",
+               "ExifIFD:Copy1:CreateDate": "2020:01:02 10:00:00",
+               "Track1:TrackCreateDate": "2020:01:01 10:00:00", "Track2:TrackCreateDate": "2020-01-01T10:00Z"}
+        with patch.object(server, "query", return_value=raw):
+            result = server.read_date_manifest(items)["results"][0]
+        self.assertEqual(result["reason_codes"], ["invalid_date", "invalid_fraction", "invalid_model",
+                                                  "invalid_offset", "multiple_values"])
+        self.assertEqual(result["unavailable_fields"]["XMP-tiff:Model"], "not_observed")
+        self.assertNotIn("XMP-exif:DateTimeOriginal", result["unavailable_fields"])
+        self.assertNotIn("TrackCreateDate", result["unavailable_fields"])
+        observations = {v["source"]: v for v in result["observations"]}
+        self.assertEqual(set(observations), set(raw))
+        for key in ("ExifIFD:DateTimeOriginal", "Track1:TrackCreateDate", "Track2:TrackCreateDate"):
+            self.assertEqual(observations[key]["status"], "accepted")
+        self.assertEqual(observations["XMP-exif:DateTimeOriginal"]["status"], "unavailable")
+        self.assertEqual(observations["XMP-exif:DateTimeOriginal"]["code"], "invalid_date")
+        for key in ("ExifIFD:CreateDate", "ExifIFD:Copy1:CreateDate"):
+            self.assertEqual(observations[key]["code"], "multiple_values")
 
     async def test_mcp_30_location_is_optional_private_and_conflict_aware(self):
         cache = self.root / "cities.txt"
@@ -289,7 +332,6 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(list(folders[1].iterdir()), [])
 
     async def test_read_only_alias_cannot_be_bypassed_through_a_wider_root(self):
-        import json
         env = {"METADATA_READ_ROOTS": json.dumps({"external": str(self.input)}),
                "METADATA_INPUT_ROOT": str(self.root), "METADATA_OUTPUT_ROOT": str(self.root)}
         with patch.dict(os.environ, env):
