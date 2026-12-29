@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import stat
 import subprocess
 from contextvars import ContextVar
@@ -58,13 +59,35 @@ class MetadataMCP(FastMCP):
             _request_deadline.reset(deadline)
 
 
+def read_roots() -> dict[str, Path]:
+    """Resolve administrator-defined read-only aliases. Fail closed on bad configuration."""
+    try:
+        aliases = json.loads(os.environ.get("METADATA_READ_ROOTS", "{}"))
+        if not isinstance(aliases, dict) or len(aliases) > 16:
+            raise ValueError
+        roots = {}
+        for name, value in aliases.items():
+            if name == "default" or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name):
+                raise ValueError
+            if not isinstance(value, str) or not Path(value).is_absolute():
+                raise ValueError
+            root = Path(value).resolve(strict=True)
+            if not root.is_dir():
+                raise ValueError
+            roots[name] = root
+        return roots
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise BoundaryError("invalid_argument", "Invalid read root configuration.") from exc
+
+
 def local_path(
     value: str,
     *,
     output: bool = False,
     allow_existing: bool = False,
     inspect: bool = False,
-    max_bytes: int = MAX_FILE_BYTES,
+    max_bytes: int | None = MAX_FILE_BYTES,
+    root_id: str = "default",
 ) -> tuple[Path, Path]:
     """Return the submitted and resolved paths within the configured root."""
     parts = value.split("/")
@@ -73,7 +96,15 @@ def local_path(
 
     root_key = "METADATA_OUTPUT_ROOT" if output else "METADATA_INPUT_ROOT"
     try:
-        root = Path(os.environ.get(root_key, ".")).resolve(strict=True)
+        if root_id == "default":
+            root = Path(os.environ.get(root_key, ".")).resolve(strict=True)
+        elif output:
+            raise BoundaryError("permission_denied", "Named roots are read-only.")
+        else:
+            roots = read_roots()
+            if root_id not in roots:
+                raise BoundaryError("unknown_root", "Unknown input root.")
+            root = roots[root_id]
         if not root.is_dir():
             raise OSError
     except (OSError, RuntimeError) as exc:
@@ -87,6 +118,8 @@ def local_path(
         if not all(map(safe_component, resolved.relative_to(root).parts)):
             raise BoundaryError("invalid_argument", "The resolved path contains option syntax.")
         if output:
+            if any(resolved.is_relative_to(folder) for folder in read_roots().values()):
+                raise BoundaryError("permission_denied", "The destination is in a read-only root.")
             if path.is_symlink() or (
                 path.exists() and (not allow_existing or not path.is_file())
             ):
@@ -97,8 +130,10 @@ def local_path(
             info = resolved.stat()
             if not stat.S_ISREG(info.st_mode) and not (inspect and stat.S_ISDIR(info.st_mode)):
                 raise BoundaryError("invalid_argument", "The path must name a regular file.")
-            if stat.S_ISREG(info.st_mode) and info.st_size > max_bytes:
+            if stat.S_ISREG(info.st_mode) and max_bytes is not None and info.st_size > max_bytes:
                 raise BoundaryError("limit_exceeded", "The input exceeds the file size limit.")
+    except PermissionError as exc:
+        raise BoundaryError("permission_denied", "Access denied.") from exc
     except FileNotFoundError as exc:
         if not inspect:
             raise BoundaryError("invalid_argument", "The input file does not exist.") from exc

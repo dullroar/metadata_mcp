@@ -11,7 +11,7 @@ import server
 from mcp_tools import boundary, native
 
 TOOLS = {
-    "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
+    "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
     "set_copyright", "set_author", "set_description", "copy_metadata", "set_gps",
     "strip_metadata", "version", "find_missing_metadata", "audit_metadata",
     "compare_metadata", "export_metadata_csv",
@@ -36,6 +36,40 @@ class ToolContractTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(root_env.stop)
         (self.input / "image.jpg").write_bytes(b"dummy")
         (self.input / "doc.md").write_bytes(b"dummy")
+
+    async def test_mcp_01_large_stat_without_probes(self):
+        with (self.input / "large.bin").open("wb") as stream:
+            stream.truncate(299_212_800)
+        with patch.object(server, "_git_info") as git, patch.object(server, "_content_type_info") as mime:
+            result = server.inspect_file("large.bin")
+        git.assert_not_called()
+        mime.assert_not_called()
+        self.assertEqual(result["filesystem"]["size_bytes"], 299_212_800)
+        self.assertIn("modified_at", result["filesystem"]["timestamps"])
+        self.assertEqual(result["content_type"]["reason"], "limit_exceeded")
+        self.assertEqual(result["git"]["limit_bytes"], boundary.MAX_FILE_BYTES)
+        self.assertEqual(server.read_metadata("large.bin")["code"], "limit_exceeded")
+
+    async def test_mcp_02_named_roots(self):
+        import json
+        env = {"METADATA_READ_ROOTS": json.dumps({"external": str(self.output)})}
+        with patch.dict(os.environ, env):
+            (self.output / "item").write_bytes(b"sample")
+            self.assertEqual(server.capabilities()["input_roots"], ["default", "external"])
+            self.assertNotIn(str(self.output), str(server.capabilities()))
+            self.assertEqual(server.inspect_file("item", root_id="external")["filesystem"]["size_bytes"], 6)
+            self.assertEqual(server.inspect_file("absent", root_id="external")["filesystem"]["status"], "missing")
+            self.assertEqual(server.inspect_file("item", root_id="other")["code"], "unknown_root")
+            self.assertEqual(server.inspect_file("../item", root_id="external")["code"], "invalid_argument")
+            with self.assertRaises(boundary.BoundaryError) as denied:
+                boundary.local_path("new.png", output=True)
+            self.assertEqual(denied.exception.code, "permission_denied")
+            link = self.output / "outside"
+            try:
+                link.symlink_to(self.input / "doc.md")
+            except OSError as exc:
+                self.skipTest(str(exc))
+            self.assertEqual(server.inspect_file("outside", root_id="external")["code"], "invalid_argument")
 
     async def test_discovery_has_exact_names_and_closed_schemas(self):
         catalog = {tool.name: tool.inputSchema for tool in await server.mcp.list_tools()}

@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from mcp_tools.boundary import (
-    BoundaryError, MAX_DOCUMENT_BYTES, MetadataMCP, PathInput, check_selection,
+    BoundaryError, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, read_roots, MetadataMCP, PathInput, check_selection,
     local_path, response_within_limit, run_command,
 )
 from mcp_tools.documents import DOCUMENT_KEYS, read_document
@@ -312,10 +312,23 @@ def _git_info(file_path: Path, blame_start_line: int | None, blame_end_line: int
 
 
 @mcp.tool(structured_output=True)
+def capabilities() -> dict[str, Any]:
+    """List configured aliases and effective inspection limits without host paths."""
+    try:
+        return {"version": version(), "input_roots": ["default", *sorted(read_roots())],
+                "output_roots": ["default"], "named_inputs": ["inspect_file", "read_metadata"],
+                "inspect_file": {"paths": 1, "glob": False, "content_bytes": MAX_FILE_BYTES},
+                "document_bytes": MAX_DOCUMENT_BYTES, "scan_depth": 2, "manifest_records": 25}
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
 def inspect_file(
     path: PathInput,
     blame_start_line: LineNumber | None = None,
     blame_end_line: LineNumber | None = None,
+    root_id: PathInput = "default",
 ) -> dict[str, Any]:
     """Inspect one root-relative path. Optional Git blame covers at most 100 lines."""
     try:
@@ -325,8 +338,28 @@ def inspect_file(
                 or blame_start_line < 1 or not 0 <= blame_end_line - blame_start_line < 100
             ):
                 raise BoundaryError("invalid_argument", "Supply both bounds for a range of 1 to 100 lines.")
-        submitted, resolved = local_path(path, inspect=True)
+        submitted, resolved = local_path(path, inspect=True, root_id=root_id, max_bytes=None)
         filesystem = _filesystem_info(submitted)
+        try:
+            large = resolved.stat().st_size > MAX_FILE_BYTES
+        except FileNotFoundError:
+            large = False
+        except PermissionError:
+            return BoundaryError("permission_denied", "Access denied.").result()
+        except OSError:
+            return BoundaryError("unreadable", "Cannot stat input.").result()
+        if large or root_id != "default":
+            # Avoid traversing an archive root for Git context or disclosing host paths.
+            reason = "limit_exceeded" if large else "read_only_root"
+            skipped = {"status": "skipped", "reason": reason, "limit_bytes": MAX_FILE_BYTES}
+            filesystem.pop("symlink_target", None)
+            filesystem.pop("symlink_error", None)
+            if filesystem["status"] == "error":
+                filesystem["error"] = "Cannot stat input."
+            return response_within_limit({
+                "path": {"input": path, "root_id": root_id}, "filesystem": filesystem,
+                "content_type": skipped, "git": skipped,
+            })
         try:
             content_type = _content_type_info(submitted, filesystem)
         except Exception as exc:
@@ -372,12 +405,12 @@ def read_document_attributes(
 
 
 @mcp.tool(structured_output=True)
-def read_metadata(path: PathInput, fields: MetadataFields | None = None) -> dict[str, Any]:
+def read_metadata(path: PathInput, fields: MetadataFields | None = None, root_id: PathInput = "default") -> dict[str, Any]:
     """Read a bounded selection of canonical embedded fields from one file."""
     try:
         selected = fields if fields is not None else list(DEFAULT_FIELDS)
         check_selection(selected, 8)
-        _, source = local_path(path)
+        _, source = local_path(path, root_id=root_id)
         return response_within_limit(read_fields(source, selected))
     except BoundaryError as exc:
         return exc.result()
@@ -630,7 +663,7 @@ def inventory_document_metadata(
 @mcp.tool()
 def version() -> str:
     """Return the metadata_mcp server version."""
-    return "2.2.0"
+    return "2.3.0"
 
 
 if __name__ == "__main__":

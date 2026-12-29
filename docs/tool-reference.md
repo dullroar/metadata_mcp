@@ -30,7 +30,17 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
   fields, `title`, `creator`, `date`, `language`, `description`, `copyright`,
   and `keywords`. The Pandoc readers are `markdown` for `.md` and
   `.markdown` and `html` for `.html`, `.htm`, and `.xhtml`.
-- The file size limit is 64 MiB. Pandoc input has a 2 MiB limit. Requests
+- Call `capabilities` with no arguments to discover root aliases and limits.
+  MCP-02 adds optional `root_id` to `inspect_file` and `read_metadata`.
+  Define `METADATA_READ_ROOTS` as a JSON object such as
+  `{"external":"/data/readonly"}`. Use existing absolute directories and
+  a separate output directory. Named roots permit stat and selected embedded
+  reads only. Writes into those trees fail even under an overlapping output root.
+  Unknown aliases return `unknown_root`. Missing paths have filesystem status
+  `missing` on inspection. Access errors can return `permission_denied`.
+- MCP-01 returns stat facts above 64 MiB. It skips Git and content probes with
+  `reason=limit_exceeded`. Named inspections also skip probes.
+  The file size limit for metadata reads is 64 MiB. Pandoc input has a 2 MiB limit. Requests
   have a 60-second deadline. Native commands have a five-second deadline,
   a 1 MiB output limit, and a shared concurrency limit of two. Structured
   responses have a 128 KiB limit. A field allows up to 16 observations

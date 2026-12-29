@@ -109,6 +109,13 @@ async def main():
                 catalog = await session.list_tools()
                 assert {tool.name for tool in catalog.tools} == TOOLS
                 assert all(tool.inputSchema.get("additionalProperties") is False for tool in catalog.tools)
+                caps = await call(session, "capabilities")
+                assert caps["inspect_file"]["content_bytes"] == 64 * 1024**2, caps
+                with (Path(tmp) / "index.bin").open("wb") as stream:
+                    stream.truncate(299_212_800)
+                large = await call(session, "inspect_file", path="index.bin")
+                assert large["filesystem"]["size_bytes"] == 299_212_800, large
+                assert large["git"]["reason"] == "limit_exceeded", large
                 invalid = await call(session, "read_metadata", path="example.html", recursive=True)
                 assert invalid["code"] == "invalid_argument", invalid
 
