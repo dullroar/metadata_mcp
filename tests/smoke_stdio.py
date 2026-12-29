@@ -107,7 +107,8 @@ async def main():
         )
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer, read_timeout_seconds=30) as session:
-                await session.initialize()
+                info = await session.initialize()
+                assert info.server_info.version, "Missing implementation version"
                 catalog = await session.list_tools()
                 assert {tool.name for tool in catalog.tools} == TOOLS
                 assert all(tool.input_schema.get("additionalProperties") is False for tool in catalog.tools)
