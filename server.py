@@ -25,9 +25,10 @@ from mcp_tools.expanded import (
 )
 from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
 from mcp_tools.places import PLACE_TAGS, attach_places, private_point
-from mcp_tools.workflows import ScanDepth, audit, compare, export_csv, field_status, scan
+from mcp_tools.database import query_database
+from mcp_tools.workflows import ScanDepth, audit, audit_page, largest, compare, export_csv, field_status, scan
 from mcp_tools.native import (
-    DEFAULT_FIELDS, FieldName, PreviewToken, SetOperation, Text, WriteField,
+    DEFAULT_FIELDS, FORMATS, WRITE_TARGETS, AUDIO_FORMATS, TEXT_FORMATS, FieldName, PreviewToken, SetOperation, Text, WriteField,
     format_for, query, matches, copy_plan, gps_plan, patch_plan, patch_values, read_fields, read_catalog_fields, strip_plan, write_derivative,
 )
 
@@ -335,9 +336,13 @@ def list_roots() -> dict[str, Any]:
 
 @mcp.tool(structured_output=True)
 def capabilities() -> dict[str, Any]:
-    """List configured aliases and effective inspection limits without host paths."""
+    """Discover read and derivative write formats, archive queries, limits and aliases."""
     try:
-        return {"version": version(), "input_roots": ["default", *sorted(read_roots())],
+        return {"version": version(),
+                "extensions": FORMATS,
+                "derivative_writes": sorted(set(WRITE_TARGETS) | set(AUDIO_FORMATS.values()) | set(TEXT_FORMATS.values())),
+                "archive": ["largest_files", "inspect_container", "query_sqlite", "audit_metadata"],
+                "audit_page_size": 100, "input_roots": ["default", *sorted(read_roots())],
                 "output_roots": ["default"],
                 "named_inputs": ["inspect_file", "read_metadata", "read_date_manifest", "search_landmarks"],
                 "landmark_references": 10, "landmark_candidates": 25,
@@ -602,14 +607,92 @@ def find_missing_metadata(directory: PathInput, depth: ScanDepth = 0) -> dict[st
 
 @mcp.tool(structured_output=True)
 @fs.scoped
+def query_sqlite(
+    path: PathInput, sql: Annotated[str, Field(min_length=1, max_length=8192)] | None = None,
+    limit: Annotated[int, Field(ge=1, le=100)] = 50,
+) -> dict[str, Any]:
+    """Inspect a closed local SQLite snapshot. Omit sql for schema, or pass one read-only SELECT.
+    For format counts use SELECT extension(path), count(*) FROM files GROUP BY 1 ORDER BY 2 DESC.
+    Use LIMIT and OFFSET to page. Returns columns, rows and truncated. BLOBs return lengths only.
+    """
+    try:
+        return response_within_limit(query_database(path, sql, limit))
+    except BoundaryError as exc:
+        return exc.result()
+    except OSError:
+        return BoundaryError("unreadable", "Cannot open the snapshot.").result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def largest_files(
+    directory: PathInput, limit: Annotated[int, Field(ge=1, le=100)] = 20,
+    destination: PathInput | None = None, preview: bool = True,
+    expected_preview: PreviewToken | None = None,
+) -> dict[str, Any]:
+    """Rank local and online-only files recursively by logical bytes without opening content.
+    Names appear only in an optional new private JSON manifest. Preview it before apply.
+    Check skipped counts. Use ffmpeg.probe for large resident videos.
+    """
+    try:
+        return response_within_limit(largest(directory, limit, destination, preview, expected_preview))
+    except BoundaryError as exc:
+        return exc.result()
+    except OSError:
+        return BoundaryError("unreadable", "Cannot publish the ranking.").result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def inspect_container(path: PathInput) -> dict[str, Any]:
+    """Check file signatures independently of names. Report PDF parsing and OCR candidacy separately."""
+    try:
+        _, file = local_path(path)
+        with file.open("rb") as stream:
+            header = stream.read(8192)
+            if not header:
+                kind = "empty"
+            elif not any(header) and not any(any(block) for block in iter(lambda: stream.read(65536), b"")):
+                kind = "all_zero"
+            elif header.startswith(b"%PDF-"):
+                kind = "pdf"
+            elif header.startswith(b"%!PS"):
+                kind = "postscript"
+            elif header.startswith(b"SQLite format 3\x00"):
+                kind = "sqlite"
+            elif b"<html" in header.lower() or b"<!doctype html" in header.lower():
+                kind = "html"
+            else:
+                kind = "unknown"
+        decoded = "unsupported"
+        if kind == "pdf":
+            binary = shutil.which("pdfinfo")
+            if binary is None:
+                decoded = "backend_unavailable"
+            else:
+                try:
+                    decoded = "ok" if run_command([binary, str(file)])[0] == 0 else "invalid"
+                except BoundaryError as exc:
+                    decoded = exc.code
+        return dict(status="ok", detected_type=kind, extension=file.suffix.lower(), decode=decoded,
+                    ocr_eligible=kind == "pdf" and decoded == "ok",
+                    next_tool={"sqlite": "query_sqlite", "html": "pandoc_convert"}.get(kind))
+    except BoundaryError as exc:
+        return exc.result()
+    except OSError:
+        return BoundaryError("unreadable", "Cannot inspect the container.").result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
 def audit_metadata(
     directory: PathInput, depth: ScanDepth = 0, fields: MetadataFields | None = None,
+    cursor: PreviewToken | None = None, page_size: Annotated[int, Field(ge=1, le=100)] = 100,
 ) -> dict[str, Any]:
-    """Report selected metadata coverage by file and format."""
+    """Audit selected fields by format. Pass next_cursor as cursor with unchanged settings until null."""
     try:
         selected = _metadata_selection(fields)
-        report, _ = scan(directory, depth, selected, read_catalog_fields)
-        return response_within_limit(audit(report, selected))
+        return response_within_limit(audit_page(directory, depth, selected, cursor, page_size, read_catalog_fields))
     except BoundaryError as exc:
         return exc.result()
 

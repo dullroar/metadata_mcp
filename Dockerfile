@@ -5,7 +5,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates file git libimage-exiftool-perl pandoc python3 python3-venv \
+        ca-certificates file git libimage-exiftool-perl poppler-utils pandoc python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work

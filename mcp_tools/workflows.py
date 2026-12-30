@@ -253,3 +253,154 @@ def export_csv(directory, depth, fields, destination, preview, expected_preview,
     except OSError as exc:
         raise BoundaryError("native_failure", "Could not publish the CSV.") from exc
     return {"status": "ok", **result}
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def inventory(root, depth, maximum, deadline, counts):
+    """Yield stat records. Never open a file or traverse a redirect."""
+    from .boundary import read_roots
+    aliases = set(read_roots().values())
+    pending = [(root, 0)]
+    while pending:
+        folder, level = pending.pop()
+        try:
+            fs.check(folder, discover=True)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if counts["entries"] >= maximum or monotonic() >= deadline:
+                        counts["limit"] += 1
+                        return
+                    counts["entries"] += 1
+                    path = folder / entry.name
+                    if path in aliases:
+                        counts["protected_path"] += 1
+                        continue
+                    offline = False
+                    try:
+                        try:
+                            fs.check(path, discover=True)
+                        except fs.Denied as exc:
+                            if exc.code != "hydration_required":
+                                counts[exc.code] += 1
+                                continue
+                            offline = True
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        counts["unreadable"] += 1
+                        continue
+                    if stat.S_ISDIR(info.st_mode) and not offline:
+                        if depth is None or level < depth:
+                            pending.append((path, level + 1))
+                    elif stat.S_ISREG(info.st_mode):
+                        counts["visited"] += 1
+                        yield path.relative_to(root).as_posix(), info, offline
+                    else:
+                        counts["special"] += 1
+        except (OSError, fs.Denied):
+            counts["unreadable"] += 1
+
+
+def directory_root(directory):
+    _, root = local_path(directory, inspect=True)
+    if not root.is_dir():
+        raise BoundaryError("invalid_argument", "Supply an existing directory.")
+    return root
+
+
+def coverage(counts):
+    skipped = {key: n for key, n in counts.items() if key not in ("visited", "entries")}
+    return dict(status="incomplete" if skipped else "ok", visited=counts["visited"],
+                entries=counts["entries"], skipped=skipped)
+
+
+def largest(directory, limit, destination, preview, expected_preview):
+    root = directory_root(directory)
+    counts = Counter()
+    items = inventory(root, None, 1_000_000, request_deadline(), counts)
+    top = heapq.nsmallest(limit, items, key=lambda row: (-row[1].st_size, row[0]))
+    rows = [dict(id=fingerprint([str(root), name]), logical_bytes=info.st_size,
+                 allocated_bytes=info.st_blocks * 512 if hasattr(info, "st_blocks") else None,
+                 placeholder=offline) for name, info, offline in top]
+    result = dict(**coverage(counts), files=rows)
+    if destination is None:
+        if not preview:
+            raise BoundaryError("invalid_argument", "A manifest needs a destination.")
+        return result
+    _, output = local_path(destination, output=True)
+    if output.suffix.lower() != ".json":
+        raise BoundaryError("invalid_argument", "Use a new JSON manifest.")
+    payload = json.dumps([dict(row, path=item[0]) for row, item in zip(rows, top)]).encode()
+    token = fingerprint([str(output), limit, result, payload.decode()])
+    if preview:
+        return dict(result, preview_token=token)
+    if expected_preview != token:
+        raise BoundaryError("conflict", "Preview the current ranking and destination first.")
+    with TemporaryDirectory(dir=output.parent) as scratch:
+        stage = Path(scratch) / "ranking.json"
+        stage.write_bytes(payload)
+        if local_path(destination, output=True)[1] != output:
+            raise BoundaryError("conflict", "Destination changed.")
+        fs.publish(stage, output)
+    return dict(result, published=True)
+
+
+def audit_page(directory, depth, fields, cursor, page_size, read):
+    root = directory_root(directory)
+    counts = Counter()
+    deadline = request_deadline()
+    selected = sorted(inventory(root, depth, MAX_ENTRIES, deadline, counts))
+    if counts["limit"]:
+        raise BoundaryError("limit_exceeded", "Select a smaller directory for a stable audit.")
+    snapshot = [(name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, offline)
+                for name, info, offline in selected]
+    settings = [str(root), directory, depth, fields, page_size, counts, snapshot, fs.selection_options()]
+    digest = fingerprint(settings)
+    start = 0
+    if cursor is not None:
+        start = next((i for i in range(1, len(selected)) if fingerprint([digest, i]) == cursor), None)
+        if start is None:
+            raise BoundaryError("stale_cursor", "The snapshot or request changed. Restart the audit.")
+    rows = []
+    total = 0
+    reason = "complete"
+    for name, info, offline in selected[start:]:
+        if len(rows) >= page_size or monotonic() >= deadline:
+            reason = "file_count" if len(rows) >= page_size else "deadline"
+            break
+        path = root / name
+        try:
+            if offline:
+                raise BoundaryError("hydration_required", "Unavailable local content.")
+            if info.st_size > MAX_FILE_BYTES:
+                raise BoundaryError("limit_exceeded", "The input exceeds the file size limit.")
+            if total + info.st_size > MAX_SCAN_BYTES:
+                reason = "total_bytes"
+                break
+            total += info.st_size
+            fs.check(path, discover=True)
+            result = read(local_path(str(path))[1], fields)
+        except (OSError, fs.Denied, BoundaryError) as exc:
+            code = getattr(exc, "code", "unreadable")
+            result = dict(status="unsupported" if code == "unsupported_format" else "unreadable",
+                          code=code, error="Cannot inspect this file.")
+        if not offline and revision(path) != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns):
+            raise BoundaryError("stale_cursor", "The selection changed. Restart the audit.")
+        row = dict(result, path=(Path(directory) / name).as_posix(), id=fingerprint([str(root), name]))
+        if len(json.dumps(rows + [row])) > 100_000:
+            if not rows:
+                raise BoundaryError("limit_exceeded", "Select fewer fields.")
+            reason = "response_bytes"
+            break
+        rows.append(row)
+    index = start + len(rows)
+    more = index < len(selected)
+    report = coverage(counts)
+    if more:
+        report["status"] = "incomplete"
+    report.update(files=rows, stop_reason=reason, status_counts=Counter(row["status"] for row in rows),
+                  limits=[reason] if more else [], unprocessed=[item[0] for item in selected[index:index + 1]],
+                  next_cursor=fingerprint([digest, index]) if more and rows else None)
+    return audit(report, fields)
