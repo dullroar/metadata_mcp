@@ -15,6 +15,34 @@ Writes preview the change, then verify the result before publishing a derivative
 See the [tool reference](docs/tool-reference.md) for all methods, limits,
 format coverage, and migration from older calls.
 
+## Build a local trip archive
+
+Start with local copies of OneDrive files, a DOCX export from Google Docs
+and a Google Takeout ZIP of Google Photos. The servers work on local files.
+They do not sign in to cloud accounts or sync them.
+
+Register the servers you need as separate stdio entries in one MCP host.
+Use each project's setup instructions. The host calls the tools in sequence
+and passes file paths between them. Keep originals, extracted files and
+derivatives in separate directories. Check each server's permitted roots with
+`list_roots` where available. For example, the ZIP output directory must be
+within the photo server's input roots for it to read extracted photos.
+
+| Server | Role in the archive |
+| --- | --- |
+| [archive_mcp](https://github.com/dullroar/archive_mcp) | Review a ZIP extraction plan, then extract and verify the selected files. |
+| `metadata_mcp` (this server) | Inspect files and compare selected metadata before and after conversion. |
+| [pandoc_mcp](https://github.com/dullroar/pandoc_mcp) | Convert a travel journal from DOCX to Markdown. |
+| [vips_mcp](https://github.com/dullroar/vips_mcp) | Make photo thumbnails and check their dimensions and orientation. |
+| [ffmpeg_mcp](https://github.com/dullroar/ffmpeg_mcp) | Probe video and audio files and make viewing or listening copies. |
+| [gpx_mcp](https://github.com/dullroar/gpx_mcp) | Validate GPX tracks and summarize distances and times. |
+| [mbox_mcp](https://github.com/dullroar/mbox_mcp) | Inspect a limited set of messages from a Takeout mailbox and export selected mail locally. |
+
+For a Google Photos export, keep any JSON sidecars with the originals.
+Call `inspect_file` on a photo, then use `read_metadata` to check its copyright
+notice. After `vips` makes a smaller copy, repeat both checks on that copy.
+Report any missing or unsupported field before you share the result.
+
 ## Try these requests
 
 Pass each JSON object as the named tool's arguments. Use synthetic files.
@@ -46,11 +74,13 @@ pass a relative path under `input_root` or `output_root` for this call.
 
 ## Install and run
 
-Use Python 3.10 or later. Install ExifTool and Pandoc on `PATH` for their
-respective formats. Install Git for repository context and a libmagic-backed
-`file` command for content detection. Set up the Python environment from the
-checkout root. The requirements select MCP SDK 2.x. The
-Docker build uses the same requirements file.
+Use Python 3.11 or later. The requirements select MCP SDK 2.x from 2.3.0
+onward. SDK 2.4.1 requires at least Python 3.11. The Docker build uses the
+same requirements file.
+
+Install ExifTool and Pandoc on `PATH` for their respective formats. Install
+Git for repository context and a libmagic-backed `file` command for content
+detection. Set up the Python environment from the checkout root.
 
 ```bash
 python3 -m venv .venv

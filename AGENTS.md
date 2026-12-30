@@ -73,7 +73,9 @@ historical notes.
 
 ## Test maintenance
 
-Load and validate shared fixture metadata once per relevant snapshot or isolated worker. Share only immutable setup. Give each test its own mutable files, repositories and environment. Preserve source and derivative separation, denial cases, preview and apply checks, backend failures, byte readback and real stdio registration. Before adding an assertion, find its existing owner and check that the input and boundary match. If you retire an assertion, map it to the retained assertion and update every affected requirement and gate link.
+- Load and validate shared fixture metadata once per relevant snapshot or isolated worker. Share only immutable setup. Give each test its own mutable files, repositories and environment.
+- Preserve source and derivative separation, denial cases, preview and apply checks, backend failures, byte readback and real stdio registration. See [registration checks](memory/fastmcp-registration-checks.md) for the server and client APIs.
+- Before adding an assertion, find its existing owner and check that the input and boundary match. If you retire an assertion, map it to the retained assertion and update every affected requirement and gate link.
 
 ## Validation
 
