@@ -26,7 +26,7 @@ from mcp_tools.expanded import (
 from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
 from mcp_tools.places import PLACE_TAGS, attach_places, private_point
 from mcp_tools.database import query_database
-from mcp_tools.workflows import ScanDepth, audit_page, largest, compare, export_csv, field_status, scan
+from mcp_tools.workflows import ScanDepth, audit, audit_page, largest, compare, export_csv, field_status, scan
 from mcp_tools.native import (
     DEFAULT_FIELDS, FORMATS, WRITE_TARGETS, AUDIO_FORMATS, TEXT_FORMATS, FieldName, PreviewToken, SetOperation, Text, WriteField,
     format_for, query, matches, copy_plan, gps_plan, patch_plan, patch_values, read_fields, read_catalog_fields, strip_plan, write_derivative,
