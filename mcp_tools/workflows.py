@@ -259,7 +259,7 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def inventory(root, depth, maximum, deadline, counts):
+def inventory(root, depth, maximum, deadline, counts, *, stable_ids=False):
     """Yield stat records. Never open a file or traverse a redirect."""
     from .boundary import read_roots
     aliases = set(read_roots().values())
@@ -288,6 +288,10 @@ def inventory(root, depth, maximum, deadline, counts):
                                 continue
                             offline = True
                         info = entry.stat(follow_symlinks=False)
+                        # Windows DirEntry.stat omits the volume and file ID.
+                        # Match revision() for local files without opening placeholders.
+                        if stable_ids and not offline and stat.S_ISREG(info.st_mode) and not info.st_ino:
+                            info = path.lstat()
                     except OSError:
                         counts["unreadable"] += 1
                         continue
@@ -351,7 +355,7 @@ def audit_page(directory, depth, fields, cursor, page_size, read):
     root = directory_root(directory)
     counts = Counter()
     deadline = request_deadline()
-    selected = sorted(inventory(root, depth, MAX_ENTRIES, deadline, counts))
+    selected = sorted(inventory(root, depth, MAX_ENTRIES, deadline, counts, stable_ids=True))
     if counts["limit"]:
         raise BoundaryError("limit_exceeded", "Select a smaller directory for a stable audit.")
     snapshot = [(name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, offline)

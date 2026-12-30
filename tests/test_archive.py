@@ -54,6 +54,19 @@ class ArchiveTests(unittest.TestCase):
         (self.root / "0.xls").write_bytes(b"edit")
         self.assertEqual(server.audit_metadata(".", fields=["date"], cursor=cursor)["code"], "stale_cursor")
 
+    def test_directory_entry_without_identity(self):
+        from mcp_tools import workflows
+        path = self.root / "one.xls"
+        path.touch()
+        entry = unittest.mock.Mock(name="entry")
+        entry.name = path.name
+        entry.stat.return_value = unittest.mock.Mock(st_mode=path.stat().st_mode, st_ino=0, st_dev=0)
+        with patch.object(workflows.os, "scandir") as scan:
+            scan.return_value.__enter__.return_value = [entry]
+            result = server.audit_metadata(".", fields=["date"])
+        self.assertEqual(result["stop_reason"], "complete")
+        self.assertEqual(result["status_counts"], {"unsupported": 1})
+
     def test_rank(self):
         for name, size in [("huge", 10**10), ("cloud", 11**10), ("b", 99), ("a", 99), ("empty", 0)]:
             with (self.root / name).open("wb") as stream:
