@@ -23,9 +23,11 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
   destination parent in advance.
 - Hidden entries are excluded by default. Use `include_hidden` to select
   ordinary hidden content. Protected files remain unavailable. Set
-  `allow_hydration` only for a deliberate cloud download. Writes in AppData
-  require `allow_appdata_write`. Keep the same scope for preview and apply.
-  The server binds the preview to the resolved source and destination.
+  `allow_hydration` only for a deliberate cloud download of exact files.
+  The limit is 256 MiB of declared file sizes per request. Writes in AppData
+  outside temporary folders require `allow_appdata_write`. Keep the same
+  scope for preview and apply. The server binds the preview to the resolved
+  source and destination.
 - The Git probe runs only in the home directory or an explicitly configured
   input directory. Auto-discovered external paths return `outside_git_scope`.
 - A scan takes a `directory` and optional `depth` from 0 to 2. At depth 0 it
@@ -45,11 +47,13 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
   and `keywords`. The Pandoc readers are `markdown` for `.md` and
   `.markdown` and `html` for `.html`, `.htm`, and `.xhtml`.
 - Call `capabilities` with no arguments to discover root aliases and limits.
-  MCP-02 adds optional `root_id` to `inspect_file` and `read_metadata`.
   Define `METADATA_READ_ROOTS` as a JSON object such as
   `{"external":"/data/readonly"}`. Use existing absolute directories and
-  a separate output directory. Named roots permit stat and selected embedded
-  reads only. Writes into those trees fail even under an overlapping output root.
+  a separate output directory. For a file under a named root, supply its
+  alias as `root_id` even if the default root also contains the file.
+  Pass it directly to `inspect_file` or `read_metadata`, or on each record
+  in `read_date_manifest` and each reference or candidate in `search_landmarks`.
+  Writes into these trees fail even under an overlapping output root.
   Unknown aliases return `unknown_root`. Missing paths have filesystem status
   `missing` on inspection. Access errors can return `permission_denied`.
 - MCP-01 returns stat facts above 64 MiB. It skips Git and content probes with
@@ -77,7 +81,7 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 | `inspect_file` | Get file type and Git context before choosing a metadata reader. `{"path":"original.png"}` | Takes an exact file or directory. Returns path, filesystem, content type, and Git sections. Missing files and unavailable probes can have separate section statuses. Blame is off by default. To request it, supply both `blame_start_line` and `blame_end_line` as positive inclusive bounds covering at most 100 lines. Invalid bounds return `invalid_argument`. |
 | `read_metadata` | Check selected camera or container fields. `{"path":"sample.jpg","fields":["copyright","camera_model"]}` | Takes one file and the general field selection. Returns format, per-field status, and observations. Uses ExifTool for mapped native fields, Mutagen for supported audio, and Pandoc for Markdown. HTML reads use native fields. Unknown formats return `unsupported_format`. DOCX returns `backend_unavailable` because the supported image lacks the Archive::Zip decoder. |
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
-| `version` | Identify the server before reporting a result. `{}` | Takes no arguments. Returns the server version string. The tool rejects extra arguments. |
+| `version` | Identify the server before reporting a result. `{}` | Returns the metadata application version. MCP initialization reports the installed SDK version. The tool rejects extra arguments. |
 
 ## Date evidence diagnostics
 

@@ -46,11 +46,13 @@ pass a relative path under `input_root` or `output_root` for this call.
 
 ## Install and run
 
-Use Python 3.10 or later. Install ExifTool and Pandoc on `PATH` for their
-respective formats. Install Git for repository context and a libmagic-backed
-`file` command for content detection. Set up the Python environment from the
-checkout root. The requirements select MCP SDK 2.x. The
-Docker build uses the same requirements file.
+Use Python 3.11 or later. The requirements select MCP SDK 2.x from 2.3.0
+onward. SDK 2.4.1 requires at least Python 3.11. The Docker build uses the
+same requirements file.
+
+Install ExifTool and Pandoc on `PATH` for their respective formats. Install
+Git for repository context and a libmagic-backed `file` command for content
+detection. Set up the Python environment from the checkout root.
 
 ```bash
 python3 -m venv .venv

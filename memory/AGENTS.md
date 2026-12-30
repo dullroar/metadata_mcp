@@ -17,7 +17,7 @@ Read the list. Open only the files whose "Read me when" or "Read when" line matc
 <!-- BEGIN GENERATED INDEX -->
 
 * [fastmcp-registration-checks.md](./fastmcp-registration-checks.md)
-  Read when: writing or debugging a test that verifies FastMCP tool registration.
+  Read when: writing or debugging a test that verifies MCP tool registration.
 * [local-python-environment.md](./local-python-environment.md)
   Read when: a Python command cannot import the server dependencies or you rebuild the checkout environment.
 * [pandoc-metadata-limits.md](./pandoc-metadata-limits.md)
