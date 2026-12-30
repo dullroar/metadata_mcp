@@ -454,3 +454,9 @@ def locate(ctx, raw, *, output=False, roots=None, glob=False, discover=False):
     if not path_to_check.resolve().is_relative_to(base):
         raise Denied()
     return base, path.relative_to(base)
+
+
+def selection_options():
+    """Return only the request settings for a snapshot, without runtime handles."""
+    context = _request.get() or _FIELDS
+    return {key: context[key] for key in _FIELDS}

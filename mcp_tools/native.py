@@ -40,9 +40,11 @@ KEYS = dict(zip(DEFAULT_FIELDS, ("Keys:Copyright", "Keys:Author", "Keys:Descript
 FORMATS = {
     ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF", ".png": "PNG",
     ".webp": "WEBP", ".pdf": "PDF", ".mp4": "MP4", ".docx": "DOCX",
+    ".heic": "HEIC", ".heif": "HEIF", ".nef": "NEF", ".gif": "GIF", ".bmp": "BMP",
+    ".mov": "MOV", ".3gp": "3GP", ".avi": "AVI", ".wmv": "WMV", ".webm": "WEBM",
     **AUDIO_FORMATS, **TEXT_FORMATS,
 }
-WRITE_TARGETS = {"JPEG": XMP, "TIFF": XMP, "PNG": XMP, "WEBP": XMP, "PDF": PDF, "MP4": KEYS}
+WRITE_TARGETS = {"JPEG": XMP, "TIFF": XMP, "PNG": XMP, "WEBP": XMP, "PDF": PDF, "MP4": KEYS, "MOV": KEYS, "HEIC": XMP, "GIF": XMP}
 
 XMP_READ = {
     "copyright": ("XMP-dc:Rights*",), "creator": ("XMP-dc:Creator",),
@@ -94,6 +96,15 @@ READ_TAGS = {
         ("HTML:Copyright", "HTML:Rights"), ("HTML:Author",), ("HTML:Description",), ("HTML:Title",),
     ))), "date": ("HTML:Date",)},
 }
+
+
+for variant in ("HEIC", "HEIF", "NEF", "GIF", "BMP"):
+    READ_TAGS[variant] = IMAGE
+for variant in ("MOV", "3GP"):
+    READ_TAGS[variant] = READ_TAGS["MP4"]
+for variant in ("AVI", "WMV", "WEBM"):
+    READ_TAGS[variant] = {"width": ("ImageWidth",), "height": ("ImageHeight",),
+                          "duration": ("Duration",), "title": ("Title",)}
 
 
 def clean_text(value: str) -> str:
@@ -259,7 +270,7 @@ def mark_incomplete(details, reason):
 def read_exif_fields(path, file_format, fields, *, include_sensitive=False):
     selectors = READ_TAGS[file_format]
     tags = tuple(tag for field in fields for tag in selectors.get(field, ()))
-    if file_format == "MP4":
+    if file_format in {"MP4", "MOV", "3GP"}:
         tags += ("HandlerType",)
         if "copyright" in fields:
             tags += ("Copyright", "Rights")
@@ -279,7 +290,7 @@ def read_exif_fields(path, file_format, fields, *, include_sensitive=False):
             if not any(matches(key, tag) for tag in selectors[field]):
                 continue
             group, *parts = key.split(":")
-            if file_format == "MP4" and field in {"width", "height"} and track_types.get(group) != "vide":
+            if file_format in {"MP4", "MOV", "3GP"} and field in {"width", "height"} and track_types.get(group) != "vide":
                 continue
             json_type = type(value).__name__
             original_type = json_type
@@ -299,7 +310,7 @@ def read_exif_fields(path, file_format, fields, *, include_sensitive=False):
         details = summarize(field, items)
         if warned:
             mark_incomplete(details, "native_warning")
-        elif file_format == "MP4":
+        elif file_format in {"MP4", "MOV", "3GP"}:
             unverified_tracks = not track_types or set(track_types.values()) - {"vide", "soun"}
             unverified_rights = field == "copyright" and any(
                 matches(key, "Copyright") or matches(key, "Rights")

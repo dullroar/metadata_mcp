@@ -234,3 +234,40 @@ for field sources and limitations.
 | An in-place edit, arbitrary `tags`, or `copy_metadata(source, dest, only)` | Preview a new derivative. Pass explicit `source` and `destination` and use structured `operations` for a general patch. A copy uses `donor` for the metadata origin, `source` for the asset to edit, and `fields` for the canonical selection. |
 | `set_gps` with coordinate or altitude reference flags | Pass signed numbers. Negative coordinates mean south or west. Negative altitude means below sea level. |
 | Unrestricted stripping | Use `strip_metadata` with the JPEG profile to remove the specified classes and verify their absence. |
+
+## Archive inventories
+
+Use `largest_files(directory, limit=20)` to rank logical sizes. It visits
+up to one million entries within the request deadline. Check `skipped` before
+you use the ranking. Logical and allocated sizes do not measure cloud quota.
+The response omits names. For a private JSON file, supply `destination`.
+Repeat with `preview=false` and the returned token as `expected_preview`.
+
+Use `audit_metadata` with `page_size` from 1 through 100. Follow `next_cursor`
+as `cursor` with all settings unchanged. A page gives per-file IDs, status
+counts and a stop reason. Restart on `stale_cursor`. A snapshot uses file
+identity, size and timestamps. Use smaller directories above 500 entries.
+Unavailable cloud files have their own rows. Discovery does not hydrate them.
+
+Use `inspect_container` to check signatures even without a useful extension.
+It can check PDF structure with pdfinfo. OCR eligibility does not prove a
+page needs OCR. It does not render PostScript. See `capabilities` for the
+extension map and supported derivative writes. Existing preview and readback
+rules apply to MOV, GIF and HEIC too.
+
+## SQLite snapshots
+
+Call `query_sqlite` without SQL for schema discovery. Use a closed local
+database with no WAL, shared memory or journal sidecars. For example, run
+this single SELECT on an index with a files table.
+
+```sql
+SELECT extension(path), count(*), sum(bytes)
+FROM files GROUP BY 1 ORDER BY 2 DESC
+```
+
+The connection is read-only. It permits ordinary SELECT operations and
+selected scalar and aggregate functions. Attachments, extensions, PRAGMA
+and writes are denied. BLOBs return their sizes. Use a stable ORDER BY with
+LIMIT and OFFSET for pages. The response has at most 100 rows and 128 KiB.
+Keep private row values out of shared logs.
