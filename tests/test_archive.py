@@ -108,3 +108,53 @@ class ArchiveTests(unittest.TestCase):
             result = server.inspect_container(name)
             self.assertEqual(result["detected_type"], kind)
             self.assertFalse(result["ocr_eligible"])
+
+    def test_explorer(self):
+        import hashlib
+        folder = self.root / "O'Brien"
+        folder.mkdir()
+        other = self.root / "東京"
+        other.mkdir()
+        for parent in (folder, other):
+            (parent / "same.bin").write_bytes(b"a" * 1024)
+        (folder / "cloud").write_bytes(b"b" * 2048)
+        original = server.fs.check
+
+        def check(path, **kwargs):
+            if path.name == "cloud":
+                raise server.fs.Denied("hydration_required")
+            return original(path, **kwargs)
+
+        def rank(**kwargs):
+            return server.largest_files(".", 3, "private.json", explorer=True, **kwargs)
+
+        with patch.object(server.fs, "check", check):
+            original_open = Path.open
+
+            def guard(path, *args, **kwargs):
+                self.assertFalse(path.is_relative_to(self.root), "content read")
+                return original_open(path, *args, **kwargs)
+
+            with patch.object(Path, "open", guard):
+                first = rank()
+                self.assertEqual(first, rank())
+            self.assertNotIn(folder.name, str(first))
+            self.assertNotIn("same.bin", str(first))
+            moved = folder.rename(self.root / "renamed")
+            self.assertEqual(rank(preview=False, expected_preview=first["preview_token"])["code"], "conflict")
+            moved.rename(folder)
+            draft = rank()
+            result = rank(preview=False, expected_preview=draft["preview_token"])
+            self.assertTrue(result["published"])
+            self.assertEqual(rank()["code"], "conflict")
+        payload = (self.root / "private.json").read_bytes()
+        self.assertEqual(result["manifest_sha256"], hashlib.sha256(payload).hexdigest())
+        rows = json.loads(payload)["rows"]
+        self.assertEqual([r["folder"] for r in rows], [folder.name, folder.name, other.name])
+        self.assertEqual([r["logical_bytes"] for r in rows], [2048, 1024, 1024])
+        self.assertEqual(rows[0]["display_size"], "2.00 KiB")
+        self.assertEqual(rows[0]["identity_kind"], "snapshot")
+        self.assertEqual(len({r["folder_id"] for r in rows}), 2)
+        self.assertEqual(len({r["file_id"] for r in rows}), 3)
+        self.assertEqual([r["arguments"] for r in rows], [""] * 3)
+        self.assertEqual(server.largest_files(".", explorer=True)["code"], "invalid_argument")

@@ -320,7 +320,47 @@ def coverage(counts):
                 entries=counts["entries"], skipped=skipped)
 
 
-def largest(directory, limit, destination, preview, expected_preview):
+def display_size(size):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"):
+        if size < 1024 or unit == "EiB":
+            return f"{size} B" if unit == "B" else f"{size:.2f} {unit}"
+        size /= 1024
+
+
+def explorer_manifest(root, top, rows, counts):
+    """Only the private manifest contains relative names. Never read placeholder content."""
+    entries = []
+    for rank, (row, (name, info, offline)) in enumerate(zip(rows, top), 1):
+        parent = (root / name).parent
+        fs.check(parent, discover=True)
+        folder = parent.lstat()
+        if not stat.S_ISDIR(folder.st_mode) or not folder.st_ino:
+            raise BoundaryError("conflict", "Cannot verify a ranked folder.")
+        folder_id = fingerprint([folder.st_dev, folder.st_ino])
+        # Windows directory listings can omit the file ID on placeholders.
+        # Keep this weaker identity explicit. Do not open them to get an ID.
+        if not offline and not info.st_ino:
+            # Fetch Windows IDs for just the top local files.
+            fs.check(root / name, discover=True)
+            current = (root / name).lstat()
+            if (current.st_size, current.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
+                raise BoundaryError("conflict", "A ranked file changed.")
+            info = current
+        if not info.st_ino and not offline:
+            raise BoundaryError("conflict", "Cannot verify a ranked file.")
+        kind = "snapshot" if offline else "filesystem"
+        identity = ([folder_id, name, info.st_size, info.st_mtime_ns] if offline
+                    else [info.st_dev, info.st_ino])
+        row.update(rank=rank, display_size=display_size(info.st_size), folder_id=folder_id,
+                   file_id=fingerprint(identity), identity_kind=kind, modified_ns=info.st_mtime_ns)
+        entries.append(dict(row, path=name, folder=parent.relative_to(root).as_posix(), arguments=""))
+    return dict(format="ranked-folders-v1", root_id=fingerprint(str(root)),
+                coverage=coverage(counts), rows=entries)
+
+
+def largest(directory, limit, destination, preview, expected_preview, explorer=False):
+    if explorer and destination is None:
+        raise BoundaryError("invalid_argument", "Explorer mode requires a private JSON destination.")
     root = directory_root(directory)
     counts = Counter()
     items = inventory(root, None, 1_000_000, request_deadline(), counts)
@@ -336,7 +376,18 @@ def largest(directory, limit, destination, preview, expected_preview):
     _, output = local_path(destination, output=True)
     if output.suffix.lower() != ".json":
         raise BoundaryError("invalid_argument", "Use a new JSON manifest.")
-    payload = json.dumps([dict(row, path=item[0]) for row, item in zip(rows, top)]).encode()
+    if explorer:
+        try:
+            manifest = explorer_manifest(root, top, rows, counts)
+        except fs.Denied as exc:
+            raise BoundaryError(exc.code, "A ranked folder is unavailable.") from exc
+    else:
+        manifest = [dict(row, path=item[0]) for row, item in zip(rows, top)]
+    payload = json.dumps(manifest).encode()
+    if explorer:
+        if len(payload) > 2 * 1024**2:
+            raise BoundaryError("limit_exceeded", "Select fewer ranked folders.")
+        result.update(manifest_format=manifest["format"], manifest_sha256=hashlib.sha256(payload).hexdigest())
     token = fingerprint([str(output), limit, result, payload.decode()])
     if preview:
         return dict(result, preview_token=token)
