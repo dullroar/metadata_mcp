@@ -7,6 +7,13 @@ format. Use `inspect_file` first for an exact path. Then use `read_metadata`
 for selected embedded fields or `read_document_attributes` for Markdown and
 HTML semantics.
 
+For an archive review, use `largest_files` to rank sizes without opening
+file contents. For a directory audit, follow `audit_metadata` pages until
+`next_cursor` is null. Check coverage and skipped entries. To query a closed
+SQLite index, first call `query_sqlite` with only the path. Check the schema,
+then pass a single read-only SELECT. See [SQLite snapshots](docs/tool-reference.md#sqlite-snapshots)
+for the allowed operations and limits.
+
 The server routes work to ExifTool, Mutagen, Pandoc, or a local probe. Typed
 fields and fixed operations let you repeat a request across supported formats
 without trying native tag names or flags. Reads report where values came from.
