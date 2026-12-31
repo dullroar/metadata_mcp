@@ -12,6 +12,7 @@ import server
 from mcp_tools import boundary, native
 
 TOOLS = {
+    "read_burst_manifest", "compare_photo_metadata",
     "query_sqlite", "largest_files", "inspect_container", "list_roots", "search_landmarks", "read_date_manifest", "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",
     "set_copyright", "set_author", "set_description", "copy_metadata", "set_gps",
     "strip_metadata", "version", "find_missing_metadata", "audit_metadata",
