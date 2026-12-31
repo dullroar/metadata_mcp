@@ -8,7 +8,9 @@ for selected embedded fields or `read_document_attributes` for Markdown and
 HTML semantics.
 
 For an archive review, use `largest_files` to rank sizes without opening
-file contents. For a directory audit, follow `audit_metadata` pages until
+file contents. Add `explorer=true` and a private JSON destination for
+[ranked folders](docs/tool-reference.md#archive-inventories) that the Archive
+host can verify for Windows shortcuts. For a directory audit, follow `audit_metadata` pages until
 `next_cursor` is null. Check coverage and skipped entries. To query a closed
 SQLite index, first call `query_sqlite` with only the path. Check the schema,
 then pass a single read-only SELECT. See [SQLite snapshots](docs/tool-reference.md#sqlite-snapshots)

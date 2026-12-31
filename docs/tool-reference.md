@@ -243,6 +243,19 @@ you use the ranking. Logical and allocated sizes do not measure cloud quota.
 The response omits names. For a private JSON file, supply `destination`.
 Repeat with `preview=false` and the returned token as `expected_preview`.
 
+For Windows Explorer, add `explorer=true` to both calls. The new JSON file
+uses `ranked-folders-v1`. Each row has a rank, relative file path, containing
+`folder` (a dot for the scan root), empty `arguments`, exact logical bytes,
+display size and file and folder IDs. The response omits names. The
+filesystem ID identifies a resident file. A placeholder has a weaker
+`snapshot` ID from its folder, relative name, size and modification time.
+The server never opens the placeholder. Equal sizes sort by relative path.
+
+Give the private manifest, the same native scan root and the returned
+`manifest_sha256` to the trusted Archive host. Use its `ranked_folders`
+preview to verify folder targets before creating local shortcuts. Scan again
+after a rename or replacement. The server does not open Explorer or shares.
+
 Use `audit_metadata` with `page_size` from 1 through 100. Follow `next_cursor`
 as `cursor` with all settings unchanged. A page gives per-file IDs, status
 counts and a stop reason. Restart on `stale_cursor`. A snapshot uses file

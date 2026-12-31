@@ -118,6 +118,13 @@ async def main():
                 (root / "scoped" / "input.txt").write_bytes(b"scoped")
                 inspected = await call(session, "inspect_file", input_root=str(root / "scoped"), path="input.txt")
                 assert inspected["filesystem"]["size_bytes"] == 6, inspected
+                ranking = dict(directory="scoped", destination="folders.json", explorer=True)
+                draft = await call(session, "largest_files", **ranking)
+                applied = await call(session, "largest_files", preview=False,
+                                     expected_preview=draft["preview_token"], **ranking)
+                manifest = (root / "folders.json").read_bytes()
+                assert applied["manifest_sha256"] == sha256(manifest).hexdigest()
+                assert json.loads(manifest)["rows"][0]["folder"] == "."
                 caps = await call(session, "capabilities")
                 assert caps["inspect_file"]["content_bytes"] == 64 * 1024**2, caps
                 with (Path(tmp) / "index.bin").open("wb") as stream:

@@ -628,14 +628,16 @@ def query_sqlite(
 def largest_files(
     directory: PathInput, limit: Annotated[int, Field(ge=1, le=100)] = 20,
     destination: PathInput | None = None, preview: bool = True,
-    expected_preview: PreviewToken | None = None,
+    expected_preview: PreviewToken | None = None, explorer: bool = False,
 ) -> dict[str, Any]:
     """Rank local and online-only files recursively by logical bytes without opening content.
     Names appear only in an optional new private JSON manifest. Preview it before apply.
+    Set explorer=true with destination for ranked-folders-v1. Give the private folder
+    manifest and manifest_sha256 to the Archive host for verified Windows shortcuts.
     Check skipped counts. Use ffmpeg.probe for large resident videos.
     """
     try:
-        return response_within_limit(largest(directory, limit, destination, preview, expected_preview))
+        return response_within_limit(largest(directory, limit, destination, preview, expected_preview, explorer))
     except BoundaryError as exc:
         return exc.result()
     except OSError:
