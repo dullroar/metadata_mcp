@@ -188,6 +188,7 @@ async def main():
                     profile="photo_location_and_serials",
                 )
 
+                await check_photo_warnings(root, session)
                 await check_core_workflows(root, session)
                 await check_copy_and_manifest(root, session)
                 await check_privacy_and_gps(root, session)
@@ -195,6 +196,30 @@ async def main():
                 await check_document_inventory(root, session)
 
     print("MCP stdio checks passed for discovery, rejection, core and expanded workflows, and native read-back.")
+
+
+async def check_photo_warnings(root, session):
+    jpeg = (root / "sample.jpg").read_bytes()
+    # Declare two ICC chunks but include only the first.
+    minor = jpeg[:2] + b"\xff\xe2\x00\x12ICC_PROFILE\0\x01\x02ab" + jpeg[2:]
+    records = []
+    for name, contents in (("café 日.jpg", jpeg), ("minor.jpg", minor), ("broken.jpg", jpeg[:30])):
+        (root / name).write_bytes(contents)
+        records.append(dict(source_id=str(len(records)), path=name))
+    selected = dict(records[0], selection=dict(origin="library", sha256=sha256(jpeg).hexdigest(), picked=True))
+    manifest = await call(session, "read_burst_manifest", records=[selected, *records[1:]])
+    clean, warned, broken = manifest["results"]
+    assert clean["status"] == "ok" and clean["picks"] == {"library": True}
+    pairs = [dict(left=records[0], right=r) for r in records[1:]]
+    page = await call(session, "compare_photo_metadata", pairs=pairs)
+    for row, pair, code in zip((warned, broken), page["results"], ("embedded_minor", "embedded_structure"), strict=True):
+        assert pair["left"]["status"] == "ok" and not pair["removal_authorized"]
+        assert row["status"] == pair["right"]["status"] == "incomplete"
+        assert "native_warning" in row["reasons"] and "native_warning" in pair["reasons"]
+        assert row["diagnostics"] == pair["right"]["diagnostics"] == [
+            dict(source="embedded", code=code, affects=["tag_coverage", "selection"])]
+    for token in ("ICC_PROFILE", "JPEG format error", "café", "minor.jpg", "broken.jpg"):
+        assert token not in str((manifest, page))
 
 
 async def check_core_workflows(root, session):

@@ -172,7 +172,7 @@ def safe_component(part: str) -> bool:
     )
 
 
-def run_command(arguments: list[str]) -> tuple[int, str, str]:
+def run_command(arguments: list[str], *, stdin=subprocess.DEVNULL) -> tuple[int, str, str]:
     """Run fixed arguments with a five-second deadline and a combined output cap."""
     deadline = min(request_deadline(), monotonic() + NATIVE_SECONDS)
     if not _native_slots.acquire(timeout=max(0, deadline - monotonic())):
@@ -180,19 +180,19 @@ def run_command(arguments: list[str]) -> tuple[int, str, str]:
     try:
         if monotonic() >= deadline:
             raise BoundaryError("limit_exceeded", "The request exceeded its deadline.")
-        return _capture_command(arguments, deadline)
+        return _capture_command(arguments, deadline, stdin)
     finally:
         _native_slots.release()
 
 
-def _capture_command(arguments, deadline):
+def _capture_command(arguments, deadline, stdin):
     lock = Lock()
     buffers = [bytearray(), bytearray()]
     overflow = False
 
     try:
         process = subprocess.Popen(
-            arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            arguments, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
     except FileNotFoundError as exc:
         raise BoundaryError("backend_unavailable", "The required command is unavailable.") from exc
