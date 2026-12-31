@@ -2,10 +2,11 @@
 import hashlib
 import json
 from decimal import Decimal, InvalidOperation
+from tempfile import TemporaryFile
 from time import monotonic
 
-from .boundary import BoundaryError, local_path
-from .native import FORMATS, exiftool
+from .boundary import BoundaryError, local_path, run_command
+from .native import FORMATS, exiftool_command
 
 BURST = ("BurstUUID", "BurstID", "CameraBurstID", "BurstPrimary", "SequenceNumber",
          "BurstImageNum", "BurstImageNumber", "Favorite", "BurstPickType",
@@ -28,6 +29,56 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
 
 
+def _photo_query(path, tags):
+    command = exiftool_command(["-j", "-G1:4", "-n", "-a", "-s", "-File:FileType",
+                                "-Warning", "-Error", *("-" + tag for tag in tags)])
+    name = str(path)
+    if name.isascii():
+        return run_command([*command, name])
+    # The Windows launcher can lose characters before ExifTool parses argv.
+    # Pass one absolute, validated filename as a UTF-8 argument line instead.
+    if not path.is_absolute() or "\n" in name or "\r" in name:
+        raise BoundaryError("invalid_argument", "Invalid photo path.")
+    with TemporaryFile() as args:
+        args.write((name + "\n").encode("utf-8"))
+        args.seek(0)
+        return run_command([*command, "-charset", "filename=UTF8", "-@", "-"], stdin=args)
+
+
+def _warning_code(source, message):
+    text = message if isinstance(message, str) else ""
+    if text.startswith(("FileName encoding", "Invalid filename encoding", "No matching files")):
+        return "argument_filename"
+    if source == "stderr":
+        if text == "1 image files read":
+            return "process_read_summary"
+        if text.startswith(("Invalid TAG name:", "Unknown option ", "Ignored -config option",
+                            "Ignored superfluous tag")):
+            return "argument_option"
+        return "process_unknown"
+    if text.startswith(("[minor]", "[Minor]")):
+        return "embedded_minor"
+    if text == "JPEG format error" or text.startswith(("Truncated ", "Corrupted ")):
+        return "embedded_structure"
+    return "embedded_unknown"
+
+
+def _diagnostics(stderr, data):
+    """Classify locally. Only a single-file progress report is informational."""
+    codes = {("stderr", _warning_code("stderr", line.strip())) for line in stderr.splitlines() if line.strip()}
+    codes.update(("embedded", _warning_code("embedded", value))
+                 for key, value in data.items() if key.split(":")[-1] == "Warning")
+    result = []
+    for source, code in sorted(codes):
+        affects = ["identity", "tag_coverage", "selection"]
+        if code == "process_read_summary":
+            affects = []
+        elif code in {"argument_option", "embedded_minor", "embedded_structure"}:
+            affects = ["tag_coverage", "selection"]
+        result.append(dict(source=source, code=code, affects=affects))
+    return result
+
+
 def read(item, tags, deadline):
     row = {"source_id": item.source_id}
     try:
@@ -45,27 +96,30 @@ def read(item, tags, deadline):
                 hasher.update(block)
                 remaining -= len(block)
             digest = hasher.hexdigest()
-        raw, warnings = exiftool(["-j", "-G1:4", "-n", "-a", "-s", "-File:FileType",
-                                  "-Warning", "-Error", *("-" + tag for tag in tags), str(path)])
+        code, raw, stderr = _photo_query(path, tags)
         after = path.stat()
         if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
                 after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
             raise BoundaryError("conflict", "Source changed.")
+        if code:
+            row["diagnostics"] = _diagnostics(stderr, {})
+            raise BoundaryError("native_failure", "ExifTool failed.")
         data, = json.loads(raw, parse_float=str, parse_int=str)
         if not isinstance(data, dict):
             raise ValueError
         data.pop("SourceFile", None)
         kind = data.pop("File:FileType", None)
-        if kind not in FORMATS_ALLOWED or any(k.endswith(":Error") for k in data):
+        row["diagnostics"] = _diagnostics(stderr, data)
+        if kind not in FORMATS_ALLOWED or any(k.split(":")[-1] == "Error" for k in data):
             raise BoundaryError("unsupported_format", "Unsupported photo.")
         reasons = []
         if kind != FORMATS.get(path.suffix.lower()):
             reasons.append("extension_mismatch")
-        if warnings.strip() or any(k.endswith(":Warning") for k in data):
+        if any(d["affects"] for d in row["diagnostics"]):
             reasons.append("native_warning")
         row.update(bytes=before.st_size, sha256=digest, format=kind, reasons=reasons,
                    status="incomplete" if reasons else "ok")
-        return row, {k: v for k, v in data.items() if not k.endswith(":Warning")}
+        return row, {k: v for k, v in data.items() if k.split(":")[-1] != "Warning"}
     except BoundaryError as exc:
         row.update(status="error", reasons=[exc.code])
     except (OSError, ValueError, TypeError, RecursionError):

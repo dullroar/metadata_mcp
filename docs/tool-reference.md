@@ -313,3 +313,26 @@ the private inventory. Neither call changes a file or approves removal.
   evidence. Only capture values leave the reader. Keep the original for
   exact private values. Match the actual format and check warnings.
   Equal selected tags cannot prove equal files or identify the original.
+
+### Photo diagnostics
+
+Check `diagnostics` on each manifest row and each side of a pair.
+`source` is `stderr` for a process message or `embedded` for a Warning
+field in the ExifTool result. A filename issue can appear in either place.
+The server passes non-ASCII paths to ExifTool as UTF-8 argument lines.
+It returns fixed codes and affected evidence, without the message or path.
+
+| Code | Meaning | `affects` |
+| --- | --- | --- |
+| `process_read_summary` | ExifTool reported one file read on stderr. | Empty |
+| `argument_filename` | Filename encoding or matching failed. | `identity`, `tag_coverage`, `selection` |
+| `argument_option` | ExifTool rejected a tag or option. | `tag_coverage`, `selection` |
+| `embedded_minor` | ExifTool marked a warning as minor. | `tag_coverage`, `selection` |
+| `embedded_structure` | ExifTool reported damaged or truncated data. | `tag_coverage`, `selection` |
+| `process_unknown`, `embedded_unknown` | The server cannot classify the warning. | `identity`, `tag_coverage`, `selection` |
+
+Any nonempty `affects` list requires review. A successful read with such
+a warning stays `incomplete` and keeps `native_warning` in `reasons`.
+A failed command stays an error. A matching hash can join two results
+even when warnings block selection. Never use a join or a warning flag
+as approval to remove a file.

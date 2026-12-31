@@ -147,9 +147,13 @@ def format_for(path: Path) -> str:
         raise BoundaryError("unsupported_format", "The file extension has no verified native mapping.") from exc
 
 
-def exiftool(args: list[str]) -> tuple[str, str]:
+def exiftool_command(args: list[str]) -> list[str]:
     executable = os.environ.get("EXIFTOOL") or ("exiftool.exe" if os.name == "nt" else "exiftool")
-    code, stdout, stderr = run_command([executable, "-config", "", *args])
+    return [executable, "-config", "", *args]
+
+
+def exiftool(args: list[str]) -> tuple[str, str]:
+    code, stdout, stderr = run_command(exiftool_command(args))
     if code:
         raise BoundaryError("native_failure", "ExifTool could not complete the operation.")
     return stdout, stderr
