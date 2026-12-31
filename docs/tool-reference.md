@@ -284,3 +284,32 @@ selected scalar and aggregate functions. Attachments, extensions, PRAGMA
 and writes are denied. BLOBs return their sizes. Use a stable ORDER BY with
 LIMIT and OFFSET for pages. The response has at most 100 rows and 128 KiB.
 Keep private row values out of shared logs.
+
+## Photo evidence
+
+Use opaque source IDs for occurrences. Keep the same ordered list for all
+pages. Supply up to 512 entries. Start at offset zero and follow
+`next_offset` until it is null. Retry errors before relying on a group.
+Read only verified local copies. Compare each returned SHA-256 and size with
+the private inventory. Neither call changes a file or approves removal.
+
+- `read_burst_manifest` takes `records` like `read_date_manifest` and returns
+  up to ten per page. Use `limit` to request fewer. The result groups Google
+  and Apple identifiers by opaque digest. Check all native fields, signals
+  and reasons. Empty flag maps mean no evidence. False means an explicit
+  negative. Supply an optional `selection` only from an actual record.
+  Include the frame SHA-256 as `sha256`, its `origin` (user, library or
+  sidecar) and any known `picked`, `favorite` and `sequence` values.
+  Unknown pick codes need review. Join all pages in the Archive host.
+- `compare_photo_metadata` takes `pairs` of `left` and `right` records.
+  For example, use
+  `{"pairs":[{"left":{"source_id":"a","path":"a.heic"},"right":{"source_id":"b","path":"b.jpg"}}]}`.
+  The page limit is four. Use the same ordered IDs with
+  `vips.compare_renderings`. Check both hashes before joining the results.
+  The fixed catalog compares capture dates, offsets and fractions, common
+  caption, rights, rating and keyword fields, generated tags and selected
+  GPS fields. A speed or positioning error difference below 0.00001 in
+  matching units is a rounding candidate. IPTC dates alone give no caption
+  evidence. Only capture values leave the reader. Keep the original for
+  exact private values. Match the actual format and check warnings.
+  Equal selected tags cannot prove equal files or identify the original.

@@ -202,6 +202,12 @@ async def check_core_workflows(root, session):
     assets.mkdir()
     for name in ("blank.jpg", "conflict.jpg", "iptc.jpg", "native.jpg"):
         shutil.copyfile(root / "sample.jpg", assets / name)
+    a = {"source_id": "one", "path": "exports/blank.jpg"}
+    b = {"source_id": "two", "path": "exports/native.jpg"}
+    burst = await call(session, "read_burst_manifest", records=[a, b], limit=1)
+    assert burst["next_offset"] == 1 and burst["results"][0]["format"] == "JPEG"
+    pair = await call(session, "compare_photo_metadata", pairs=[{"left": a, "right": b}])
+    assert pair["results"][0]["differences"] == [] and pair["results"][0]["left"]["status"] == "ok"
     fixtures = Path(__file__).with_name("fixtures")
     shutil.copyfile(fixtures / "tone.mp3", assets / "tune.mp3")
     ape = APEv2()
@@ -231,7 +237,10 @@ async def check_core_workflows(root, session):
     native_edit("conflict.jpg", "-IFD0:Copyright=Notice A", "-IPTC:CopyrightNotice=Notice B",
                 "-XMP-dc:Rights-fr=Avis", "-XMP-dc:Rights-x-default=Notice A")
     native_edit("iptc.jpg", "-IPTC:CopyrightNotice=IPTC notice")
-    native_edit("native.jpg", "-IFD0:Copyright==2+3")
+    native_edit("native.jpg", "-IFD0:Copyright==2+3", "-IPTC:Caption-Abstract=Example")
+    change = await call(session, "compare_photo_metadata", pairs=[{"left": a, "right": b}])
+    assert {"field": "IPTC:Caption-Abstract", "category": "authored", "presence": "right"} in (
+        change["results"][0]["differences"])
 
     missing = await call(session, "find_missing_metadata", directory="exports", depth=1)
     statuses = missing["paths_by_status"]

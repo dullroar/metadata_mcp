@@ -25,6 +25,7 @@ from mcp_tools.expanded import (
 )
 from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
 from mcp_tools.places import PLACE_TAGS, attach_places, private_point
+from mcp_tools import photos
 from mcp_tools.database import query_database
 from mcp_tools.workflows import ScanDepth, audit, audit_page, largest, compare, export_csv, field_status, scan
 from mcp_tools.native import (
@@ -341,7 +342,7 @@ def capabilities() -> dict[str, Any]:
         return {"version": version(),
                 "extensions": FORMATS,
                 "derivative_writes": sorted(set(WRITE_TARGETS) | set(AUDIO_FORMATS.values()) | set(TEXT_FORMATS.values())),
-                "archive": ["largest_files", "inspect_container", "query_sqlite", "audit_metadata"],
+                "archive": ["read_burst_manifest", "compare_photo_metadata", "largest_files", "inspect_container", "query_sqlite", "audit_metadata"],
                 "audit_page_size": 100, "input_roots": ["default", *sorted(read_roots())],
                 "output_roots": ["default"],
                 "named_inputs": ["inspect_file", "read_metadata", "read_date_manifest", "search_landmarks"],
@@ -454,6 +455,63 @@ class DateInput(BaseModel):
     source_id: Annotated[str, Field(min_length=1, max_length=128)]
     root_id: PathInput = "default"
     path: PathInput
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    sha256: PreviewToken
+    origin: Literal["user", "library", "sidecar"]
+    picked: bool | None = None
+    favorite: bool | None = None
+    sequence: Annotated[int, Field(ge=0)] | None = None
+
+
+class BurstInput(DateInput):
+    selection: Selection | None = None
+
+
+class PhotoPair(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    left: DateInput
+    right: DateInput
+
+
+def _photo_page(records, offset, limit, reader):
+    try:
+        if offset >= len(records):
+            raise BoundaryError("invalid_argument", "Offset outside manifest.")
+        deadline = request_deadline()
+        rows = [reader(item, deadline) for item in records[offset:offset + limit]]
+        end = offset + len(rows)
+        return response_within_limit(dict(results=rows, total=len(records),
+                                          next_offset=end if end < len(records) else None))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def read_burst_manifest(
+    records: Annotated[list[BurstInput], Field(min_length=1, max_length=512)],
+    offset: Annotated[int, Field(ge=0)] = 0, limit: Annotated[int, Field(ge=1, le=10)] = 10,
+) -> dict[str, Any]:
+    """Read opaque burst groups and individual hashes. Attach only verified selection records."""
+    if len({item.source_id for item in records}) != len(records):
+        return BoundaryError("invalid_argument", "Source IDs must be distinct.").result()
+    return _photo_page(records, offset, limit, photos.burst)
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def compare_photo_metadata(
+    pairs: Annotated[list[PhotoPair], Field(min_length=1, max_length=512)],
+    offset: Annotated[int, Field(ge=0)] = 0, limit: Annotated[int, Field(ge=1, le=4)] = 4,
+) -> dict[str, Any]:
+    """Compare fixed capture, generated, authored and private fields. Join with vips by pair ID and hashes."""
+    ids = [(p.left.source_id, p.right.source_id) for p in pairs]
+    if len(set(ids)) != len(ids) or any(a == b for a, b in ids):
+        return BoundaryError("invalid_argument", "Use distinct pair and side IDs.").result()
+    return _photo_page(pairs, offset, limit, photos.compare_pair)
 
 
 _DATE_EVIDENCE = {

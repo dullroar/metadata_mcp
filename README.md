@@ -7,6 +7,9 @@ format. Use `inspect_file` first for an exact path. Then use `read_metadata`
 for selected embedded fields or `read_document_attributes` for Markdown and
 HTML semantics.
 
+For photos, use `read_burst_manifest` and `compare_photo_metadata` for
+[read-only evidence](docs/tool-reference.md#photo-evidence).
+
 For an archive review, use `largest_files` to rank sizes without opening
 file contents. Add `explorer=true` and a private JSON destination for
 [ranked folders](docs/tool-reference.md#archive-inventories) that the Archive
