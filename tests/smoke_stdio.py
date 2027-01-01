@@ -336,10 +336,26 @@ async def check_core_workflows(root, session):
     assert bad["code"] == "invalid_argument", bad
     bad = await call(session, "set_copyright", source="exports/tune.mp3", destination="blocked.mp3", copyright="Notice")
     assert bad["code"] == "unsupported_format", bad
-    bad = await call(session, "set_author", source="example.md", destination="blocked.md", author="Creator")
+    (root / "many.md").write_text("---\nauthor: [One, Two]\n---\n\nBody\n", encoding="utf-8")
+    bad = await call(session, "set_author", source="many.md", destination="blocked.md", author="Creator")
     assert bad["code"] == "unsupported_field", bad
-    bad = await call(session, "set_description", source="example.html", destination="blocked.html", description="Caption")
+    (root / "many.html").write_text('<html><head><meta name="description" content="One">'
+                                    '<meta name="description" content="Two"></head></html>', encoding="utf-8")
+    bad = await call(session, "set_description", source="many.html", destination="blocked.html", description="Caption")
     assert bad["code"] == "unsupported_field", bad
+    await apply_preview(session, "set_author", source="example.md", destination="author.md", author="Creator")
+    await apply_preview(session, "set_description", source="example.html", destination="description.html",
+                        description="Caption")
+    copied = await apply_preview(session, "copy_metadata", donor="author.md", source="description.html",
+                                 destination="site.html", fields=["title", "creator"])
+    assert copied["after"]["creator"]["status"] == "present", copied
+    report = await call(session, "compare_metadata", left="author.md", right="site.html", fields=["title", "creator"])
+    assert report["validation"] == {"title": "matches", "creator": "matches"}, report
+    record = await apply_preview(session, "preserve_metadata", source="original.png",
+                                 destination="sample.metadata.json")
+    proof = await call(session, "verify_metadata_record", source="original.png", record="sample.metadata.json")
+    assert proof["verified"] and proof["record_sha256"] == record["record_sha256"]
+    assert (await call(session, "inventory_suffixes", directory="exports"))["suffixes"][".mp3"]["files"] == 1
     bad = await call(session, "write_metadata", source="original.png", destination="blocked.jpg",
                      operations=[{"op": "set", "field": "title", "value": "Title"}])
     assert bad["code"] == "invalid_argument", bad

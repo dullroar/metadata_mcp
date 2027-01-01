@@ -83,6 +83,51 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
 | `version` | Identify the server before reporting a result. `{}` | Returns the metadata application version. MCP initialization reports the installed SDK version. The tool rejects extra arguments. |
 
+## Private metadata records
+
+For a name-only inventory call `inventory_suffixes` with
+`{"directory":"exports"}`. Inspect coverage, skips and the per-suffix
+`files`, `logical_bytes` and `online_only` counts. Subdivide large roots
+if the deadline, entry or suffix limit is reached. Suffixes are hints.
+
+1. Inspect the exact original, then read its relevant fields. Use
+   `capabilities.record_coverage` to check the scope.
+2. Preview `preserve_metadata` with
+   `{"source":"image.jpg","destination":"private/image.metadata.json"}`.
+   Check the coverage, exclusions, source hash, record size and block count.
+   The JSON can contain private location, device and preview bytes.
+   Store it privately and link it to both files in your own provenance log.
+3. Apply with the same arguments, `preview=false` and the preview token
+   as `expected_preview`. The server reads the source again, checks the
+   staged record, publishes without replacement, then checks the saved bytes.
+4. Call `verify_metadata_record` with
+   `{"source":"image.jpg","record":"private/image.metadata.json"}`.
+   It regenerates the entire deterministic record, including the source
+   SHA-256, ordered labels, offsets and base64 bytes. A missing, extra,
+   changed or reordered block fails verification. Keep the original.
+
+For an existing closed JPEG `.sqlite` ledger, supply its path as `record`.
+The table must be `metadata(sha,seq,marker,payload)`. A fixed read-only
+query checks the original SHA-256 and each zero-based APP or COM name
+and BLOB payload in order. This layout omits the marker prefix and length.
+Journal or WAL files prevent verification. No raw blocks appear in MCP results.
+
+| Format | Bytes captured in JSON |
+| --- | --- |
+| JPEG | Every APP0–15 and COM segment, including repeats and markers between scans |
+| Static PNG | Chunks except IDAT, with CRC checks |
+| Simple classic TIFF | All bytes outside declared strips. No tiles, additional pages or SubIFDs |
+| Single-image GIF | Header, palettes, descriptor, extensions and trailer |
+| Static WebP | Chunks except VP8, VP8L and ALPH |
+| MP3 | Leading ID3v2 and trailing ID3v1 |
+| Unfragmented MOV and MP4 | Top-level boxes except mdat. Timed and in-band metadata are outside this scope |
+
+Allow up to 4,096 blocks, 12 MiB of raw data and 18 MiB of encoded record.
+Movie input for these two tools can reach 1 GiB. Other inputs use the
+ordinary 64 MiB limit. A verified record proves the stated coverage only.
+Check visual content, audio, timestamps, external sidecars and cloud
+properties separately. A record cannot reconstruct the original.
+
 ## Date evidence diagnostics
 
 MCP-37 separates read coverage from the usability of each observation in
@@ -204,19 +249,39 @@ Use 1 to 4 operations, one per field, from `copyright`, `creator`,
 control characters. The description limit is 1,024 UTF-8 bytes. The other
 three fields allow up to 256 bytes.
 
-The four patch fields have mappings for JPEG, TIFF, PNG, WebP, PDF, MP4,
-MP3, Ogg Vorbis, Ogg Opus, and FLAC in the supported layouts. Text edits
-cover a unique existing copyright scalar in simple Markdown front matter
-or a unique existing matching HTML meta tag in a valid UTF-8 head. PDF
-metadata writes are incremental. See the [backend matrix](backend-notes.md#format-and-field-matrix)
-for field sources and limitations.
+The four patch fields have mappings for JPEG, HEIC, GIF, TIFF, PNG, WebP,
+PDF, MOV, MP4, MP3, Ogg Vorbis, Ogg Opus and FLAC in supported layouts.
+PDF writes are incremental. For MP3, title and artist edits update the
+existing ID3v1 trailer as well as ID3v2. Overlong or non-Latin-1 values
+fail on v1. Copyright and description use v2. Unselected trailer bytes stay
+intact. The server refuses unsupported tag layouts.
+
+Markdown can add or update simple scalar YAML front matter. HTML accepts
+one explicit UTF-8 head with a single plain title and named meta tags.
+Both support all four patch fields. Ambiguous properties can block an edit.
+DOCX, XLSX, PPTX, ODT, ODS and ODP support title, creator and description.
+Keep rights separately. The writer verifies package parts and can add a
+missing OOXML core properties part. Signed, encrypted, macro-enabled or
+ambiguous packages are outside the write scope.
+
+Only read legacy DOC/DOT, XLS/XLT, PPT/PPS/POT, WPS/XLR, RTF, PS and EPS.
+The server selects compound-file summary properties, simple RTF info or
+PostScript header comments. A generic OLE signature cannot identify Works
+or guarantee property coverage. Keep incomplete observations for review.
+No document bodies are converted. A donor and target can use different
+formats. The target and its new destination must use the same format.
+
+After transfer inspect `compare_metadata.validation` for each requested
+field. Only `matches` means one unambiguous canonical value agreed.
+`changed`, `unverified`, `ambiguous` and `presence_only` need separate checks.
+See the [backend matrix](backend-notes.md#format-and-field-matrix).
 
 | Tool | Use this when and example arguments | Defaults, result, and compatibility |
 | --- | --- | --- |
 | `write_metadata` | Apply a structured patch to a derivative. `{"source":"sample.jpg","destination":"title.jpg","operations":[{"op":"set","field":"title","value":"Sample title"}]}` | Uses the patch and preview rules above. Successful apply returns verified field observations. Duplicate operations return `invalid_argument`. A field without a write mapping returns `unsupported_field`. |
 | `set_copyright` | Add a sample rights notice to a derivative. `{"source":"original.png","destination":"review.png","copyright":"Sample notice"}` | Uses the patch rules for `copyright`. Preview identifies the write target. Apply returns verified observations and can report conflicts with other mapped sources. Unsupported or ambiguous text layouts can fail before publication. |
-| `set_author` | Set the creator on an audio derivative. `{"source":"tone.mp3","destination":"review.mp3","author":"Sample creator"}` | Uses the patch rules for `creator`. Apply returns verified creator observations. For Markdown and HTML, the creator write returns `unsupported_field`. |
-| `set_description` | Set a caption on a photo derivative. `{"source":"original.png","destination":"caption.png","description":"Sample caption"}` | Uses the patch rules for `description`. Apply returns verified description observations. For Markdown and HTML, the description write returns `unsupported_field`. |
+| `set_author` | Set the creator on an audio derivative. `{"source":"tone.mp3","destination":"review.mp3","author":"Sample creator"}` | Uses the patch rules for `creator`. Apply returns verified creator observations. |
+| `set_description` | Set a caption on a photo derivative. `{"source":"original.png","destination":"caption.png","description":"Sample caption"}` | Uses the patch rules for `description`. Apply returns verified description observations. |
 | `copy_metadata` | Transfer a title and notice from one asset to another. `{"donor":"sample.jpg","source":"image.webp","destination":"review.webp","fields":["title","copyright"]}` | Requires 1 to 4 distinct patch fields. Returns the donor digest and the planned or verified patch. A missing, conflicting, or multi-valued donor field can return `conflict`. `overwrite` defaults to `reject`. To replace a derivative, use `replace_expected` with its `expected_destination_sha256` as a 64-character lowercase hexadecimal digest. |
 | `set_gps` | Write coordinates to a JPEG derivative. `{"source":"sample.jpg","destination":"geo.jpg","latitude":1.25,"longitude":-2.5,"altitude":3.5}` | Uses signed degrees from -90 to 90 latitude and -180 to 180 longitude. Optional signed altitude is in metres from -500 to 10,000. Omit altitude to preserve existing altitude. Apply returns verified tags. JPEG is the supported format. |
 | `strip_metadata` | Remove the declared location and serial tags from a sharing derivative. `{"source":"sample.jpg","destination":"share.jpg","profile":"photo_location_and_serials"}` | The stated profile is required and applies to JPEG only. Returns checked tags and verifies their removal. Other tags and embedded payloads can still carry identifying information. PDF and other formats return `unsupported_format`. |

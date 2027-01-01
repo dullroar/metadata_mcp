@@ -17,6 +17,7 @@ import mcp_fs_policy as fs
 
 from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, request_deadline, response_within_limit, run_command
 
+from . import legacy, office
 from .audio import AUDIO_FORMATS, audio_patch, read_audio
 from .documents import TEXT_FORMATS, HeadParser, read_document, read_text, text_patch
 from .observations import notices, observation, summarize, text_values
@@ -39,10 +40,10 @@ PDF = {**XMP, "creator": "PDF:Author", "title": "PDF:Title"}
 KEYS = dict(zip(DEFAULT_FIELDS, ("Keys:Copyright", "Keys:Author", "Keys:Description", "Keys:Title")))
 FORMATS = {
     ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF", ".png": "PNG",
-    ".webp": "WEBP", ".pdf": "PDF", ".mp4": "MP4", ".docx": "DOCX",
+    ".webp": "WEBP", ".pdf": "PDF", ".mp4": "MP4",
     ".heic": "HEIC", ".heif": "HEIF", ".nef": "NEF", ".gif": "GIF", ".bmp": "BMP",
     ".mov": "MOV", ".3gp": "3GP", ".avi": "AVI", ".wmv": "WMV", ".webm": "WEBM",
-    **AUDIO_FORMATS, **TEXT_FORMATS,
+    **AUDIO_FORMATS, **TEXT_FORMATS, **office.FORMATS, **legacy.FORMATS,
 }
 WRITE_TARGETS = {"JPEG": XMP, "TIFF": XMP, "PNG": XMP, "WEBP": XMP, "PDF": PDF, "MP4": KEYS, "MOV": KEYS, "HEIC": XMP, "GIF": XMP}
 
@@ -172,7 +173,7 @@ def query(path: Path, file_format: str, tags: tuple[str, ...], *, allow_warnings
     except (ValueError, RecursionError) as exc:
         raise BoundaryError("native_failure", "ExifTool returned an invalid result.") from exc
     actual = row.get("File:FileType")
-    if actual == "Extended WEBP":
+    if actual in {"WEBP (lossless)", "Extended WEBP", "Extended WEBP (lossless)", "Lossless WEBP"}:
         actual = "WEBP"
     if actual != file_format or any(key.endswith(":Error") for key in row):
         raise BoundaryError("unreadable", "The native data does not match the expected format.")
@@ -206,8 +207,10 @@ def matches(key: str, selector: str) -> bool:
 
 def read_fields(path: Path, fields: list[FieldName]) -> dict:
     file_format = format_for(path)
-    if file_format == "DOCX":
-        raise BoundaryError("backend_unavailable", "DOCX metadata needs the Archive::Zip decoder.")
+    if file_format in office.FORMATS.values():
+        return office.read_fields(path, file_format, fields)
+    if file_format in legacy.FORMATS.values():
+        return legacy.read_fields(path, file_format, fields, query)
     if file_format in AUDIO_FORMATS.values():
         return read_audio(path, file_format, fields, observation, summarize)
     if file_format == "MARKDOWN":
@@ -464,6 +467,8 @@ def preserved_native(data, changed):
 
 def patch_plan(values: dict[str, str]):
     def prepare(source: Path, file_format: str):
+        if file_format in office.FORMATS.values():
+            return reporting_patch(source, values, *office.patch(source, file_format, values))
         if file_format in AUDIO_FORMATS.values():
             arguments, verify, edit = audio_patch(source, file_format, values)
             return reporting_patch(source, values, arguments, verify, edit)

@@ -7,6 +7,13 @@ format. Use `inspect_file` first for an exact path. Then use `read_metadata`
 for selected embedded fields or `read_document_attributes` for Markdown and
 HTML semantics.
 
+Use `inventory_suffixes` to scope a collection. Check `capabilities` for
+the transferable fields and input-only formats. Use `copy_metadata` from
+a donor into a **new** same-format copy of the target. Compare the result
+with `compare_metadata`. For supported media, keep a separate
+[private metadata record](docs/tool-reference.md#private-metadata-records)
+to verify exact source blocks beyond the mapped fields.
+
 For photos, use `read_burst_manifest` and `compare_photo_metadata` for
 [read-only evidence](docs/tool-reference.md#photo-evidence).
 
