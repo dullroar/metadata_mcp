@@ -79,7 +79,7 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
 | `read_date_manifest` | MCP-14 reads selected dates. `{"records":[{"source_id":"asset","root_id":"default","path":"photo.jpg"}]}` | Supply 1–10 distinct IDs per call. JPEG, TIFF, PNG, WEBP, PDF and MP4 use fixed ExifTool fields. Preserve group names, values, offsets, fractions and model. Check each result. Keep filesystem modification separate. For ZIP members use a verified temporary copy and retain the occurrence ID. The server does not choose an event date. |
 | `search_landmarks` | Compare selected camera positions and capture times. See [private landmark review](#private-landmark-review). | Use 1–10 references and 1–25 candidates. Returns ordered review evidence by source ID. |
 | `inspect_file` | Get file type and Git context before choosing a metadata reader. `{"path":"original.png"}` | Takes an exact file or directory. Returns path, filesystem, content type, and Git sections. Missing files and unavailable probes can have separate section statuses. Blame is off by default. To request it, supply both `blame_start_line` and `blame_end_line` as positive inclusive bounds covering at most 100 lines. Invalid bounds return `invalid_argument`. |
-| `read_metadata` | Check selected camera or container fields. `{"path":"sample.jpg","fields":["copyright","camera_model"]}` | Takes one file and the general field selection. Returns format, per-field status, and observations. Uses ExifTool for mapped native fields, Mutagen for supported audio, and Pandoc for Markdown. HTML reads use native fields. Unknown formats return `unsupported_format`. DOCX returns `backend_unavailable` because the supported image lacks the Archive::Zip decoder. |
+| `read_metadata` | Check selected camera or container fields. `{"path":"sample.jpg","fields":["copyright","camera_model"]}` | Takes one file and the general field selection. Returns format, per-field status, and observations. Uses ExifTool for mapped native fields, Mutagen for supported audio, and Pandoc for Markdown. HTML reads use native fields. The [Office package reader](#preview-and-apply) reads OOXML core properties and ODF metadata directly from ZIP and XML. Unknown formats, including EPUB, return `unsupported_format`. |
 | `read_document_attributes` | Read meaning-bearing fields from front matter or an HTML head. `{"path":"example.md","fields":["title","creator"]}` | Takes one file and the document selection. Infers the reader from the extension. Optional `source_format` must match it. Returns attributes, omitted attributes, field provenance, and reader. Container document extensions such as PDF and DOCX return `not_applicable` and direct the caller to `read_metadata`. Reader mismatches return `invalid_argument`. |
 | `version` | Identify the server before reporting a result. `{}` | Returns the metadata application version. MCP initialization reports the installed SDK version. The tool rejects extra arguments. |
 
@@ -271,10 +271,18 @@ or guarantee property coverage. Keep incomplete observations for review.
 No document bodies are converted. A donor and target can use different
 formats. The target and its new destination must use the same format.
 
-After transfer inspect `compare_metadata.validation` for each requested
+After transfer call `compare_metadata` with the donor as `left`, the new
+destination as `right` and the same `fields`. Check `validation` for each
 field. Only `matches` means one unambiguous canonical value agreed.
 `changed`, `unverified`, `ambiguous` and `presence_only` need separate checks.
 See the [backend matrix](backend-notes.md#format-and-field-matrix).
+
+For WebP, `copy_metadata` writes only the selected descriptive fields to XMP.
+It cannot transfer capture dates, GPS coordinates, camera models, ICC profiles
+or complete EXIF, IPTC or XMP blocks. A [private record](#private-metadata-records)
+verifies bytes against its own source. If you need these data embedded in
+the WebP, keep the original and hold the derivative for review until you
+can verify them in the output.
 
 | Tool | Use this when and example arguments | Defaults, result, and compatibility |
 | --- | --- | --- |
