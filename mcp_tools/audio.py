@@ -14,6 +14,34 @@ AUDIO_FORMATS = {
     ".opus": "Ogg Opus", ".flac": "FLAC",
 }
 PARSERS = {"MP3": MP3, "Ogg Vorbis": OggVorbis, "Ogg Opus": OggOpus, "FLAC": FLAC}
+V1_FIELDS = {"title": (3, 33), "creator": (33, 63), "date": (93, 97)}
+
+
+def id3v1(path):
+    with path.open("rb") as stream:
+        if stream.seek(0, 2) < 128:
+            return None
+        stream.seek(-128, 2)
+        trailer = stream.read()
+        return trailer if trailer.startswith(b"TAG") else None
+
+
+def update_trailer(original, values):
+    result = bytearray(original)
+    for field, value in values.items():
+        if field not in V1_FIELDS:
+            continue
+        start, end = V1_FIELDS[field]
+        try:
+            encoded = value.encode("latin-1")
+        except UnicodeError as exc:
+            raise BoundaryError("unsupported_field", "ID3v1 needs Latin-1 text.") from exc
+        if len(encoded) > end - start:
+            raise BoundaryError("limit_exceeded", "The value would truncate an ID3v1 field.")
+        result[start:end] = encoded.ljust(end - start, b"\0")
+    return bytes(result)
+
+
 ID3_FIELDS = {
     "copyright": "TCOP", "creator": "TPE1", "title": "TIT2",
     "description": "TIT3", "date": "TDRC",
@@ -27,7 +55,7 @@ COMMENT_FIELDS = {
 def load(path, file_format):
     try:
         if file_format == "MP3":
-            audio = MP3(path, translate=False)
+            audio = MP3(path, translate=False, load_v1=False)
             try:
                 extra = APEv2(path)
             except APENoHeaderError:
@@ -47,6 +75,7 @@ def load(path, file_format):
 def read_audio(path, file_format, fields, observation, summarize):
     audio, extra = load(path, file_format)
     mp3 = file_format == "MP3"
+    trailer = id3v1(path) if mp3 else None
     mapping = ID3_FIELDS if mp3 else COMMENT_FIELDS
     group = "ID3" if mp3 else "VorbisComment"
     result = {}
@@ -62,6 +91,11 @@ def read_audio(path, file_format, fields, observation, summarize):
                              for frame in frames)
             elif audio.tags and tag in audio.tags:
                 items.append(observation(field, "mutagen", group, tag, list(audio.tags[tag]), "list"))
+            if trailer and field in V1_FIELDS:
+                start, end = V1_FIELDS[field]
+                text = trailer[start:end].rstrip(b"\0 ").decode("latin-1")
+                items.append(observation(field, "id3v1", "ID3v1", {"creator": "artist", "date": "year"}.get(field, field),
+                                         text, "latin-1"))
             if field == "copyright" and mp3 and extra is not None and "Copyright" in extra:
                 value = extra["Copyright"]
                 text = list(value) if value.kind == 0 else None
@@ -84,13 +118,11 @@ def audio_patch(source, file_format, values):
     version = tags.version[1] if mp3 and tags is not None else 4
     if extra is not None or (mp3 and tags is not None and (version not in {3, 4} or tags.unknown_frames)):
         raise BoundaryError("unsupported_format", "The audio has an extra or unsupported tag layout.")
-    if mp3:
-        # Saving a v2 tag also updates/removes any trailing ID3v1 tag.
-        with source.open("rb") as stream:
-            if source.stat().st_size >= 128:
-                stream.seek(-128, 2)
-                if stream.read(3) == b"TAG":
-                    raise BoundaryError("unsupported_format", "The MP3 also has an ID3v1 tag.")
+    trailer = id3v1(source) if mp3 else None
+    expected = update_trailer(trailer, values) if trailer else None
+    if trailer:
+        for field in values.keys() & V1_FIELDS.keys():
+            selected["ID3v1:" + field] = values[field]
 
     def snapshot(file):
         if file.tags is None:
@@ -106,13 +138,17 @@ def audio_patch(source, file_format, values):
             target, _ = load(staged, file_format)
             if target.tags is None:
                 target.add_tags()
-            for tag, value in selected.items():
+            for field, value in values.items():
+                tag = mapping[field]
                 if mp3:
                     target.tags.setall(tag, [id3.Frames[tag](encoding=3 if version == 4 else 1, text=[value])])
                 else:
                     target.tags[tag] = [value]
             if mp3:
                 target.save(v2_version=version, v1=0)
+                if expected:
+                    with staged.open("ab") as stream:
+                        stream.write(expected)
             else:
                 target.save()
         except (MutagenError, OSError, ValueError) as exc:
@@ -124,7 +160,10 @@ def audio_patch(source, file_format, values):
             raise BoundaryError("readback_mismatch", "Unselected audio properties changed.")
         if mp3 and target.tags.version[1] != version:
             raise BoundaryError("readback_mismatch", "The ID3 version changed.")
-        for tag, value in selected.items():
+        if mp3 and id3v1(staged) != expected:
+            raise BoundaryError("readback_mismatch", "The ID3v1 trailer changed unexpectedly.")
+        for field, value in values.items():
+            tag = mapping[field]
             actual = target.tags[tag].text if mp3 and tag in target.tags else target.tags.get(tag, [])
             if list(actual) != [value]:
                 raise BoundaryError("readback_mismatch", "A changed audio field did not match read-back.")

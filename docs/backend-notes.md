@@ -4,6 +4,13 @@ gist: "Read when: choosing metadata field mappings, rights audit coverage, or sa
 
 # Backend evidence for the bounded metadata catalog
 
+The ExifTool and Pandoc experiments below document the original backend
+limits. The current [transfer rules](tool-reference.md#private-metadata-records)
+also use the standard library ZIP and XML readers for OOXML and ODF,
+bounded legacy header readers, explicit ID3v1 trailers and byte-level media
+records. These paths are exercised by `tests/test_transfer.py`. The Office
+package writer verifies all part digests. It does not require Archive::Zip.
+
 The release gates are the rights audit and the format and field matrix below.
 Enable a format and field pair only when the target image can read the defined
 sources and can verify any write. Return the coverage with audit results.
