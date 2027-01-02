@@ -1,6 +1,6 @@
 ---
 id: 02-inventory
-status: pending
+status: done
 depends_on: [01-discovery]
 touches:
   - server.py
@@ -13,9 +13,9 @@ lane: none
 gate: PYTHONPATH=tests python3 -m unittest -v test_webp_inventory test_suite_discovery test_tool_contract test_transfer.Transfer.test_ordered_records_byte_verification_and_stale_preview test_transfer.Transfer.test_webp_label
 requirements: [R2, R3]
 test_level: full
-claimed_by: ""
-claimed_at: ""
-evidence: "See Command results for 6afe4d7 on 2027-01-02 UTC."
+claimed_by: codex cli-default
+claimed_at: "2027-01-02T03:43:15Z"
+evidence: gate passed 2027-01-02 at tree 21d6163ada0b (driver-verified)
 ---
 
 # Inventory the source and independently read the final WebP
