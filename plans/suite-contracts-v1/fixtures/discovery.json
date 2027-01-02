@@ -1,0 +1,119 @@
+{
+  "protocol": "2025-11-25",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "contract_version": {
+        "type": "integer",
+        "const": 1,
+        "default": null
+      },
+      "tool": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+        "default": null
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "default": 20
+      },
+      "cursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "default": null
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": true
+  },
+  "request": {
+    "contract_version": 1,
+    "tool": "capabilities",
+    "limit": 20
+  },
+  "response": {
+    "contract_version": 1,
+    "server": "file_metadata",
+    "status": "ok",
+    "operations": [
+      {
+        "tool": "capabilities",
+        "action": "discover",
+        "subject": "metadata.capabilities",
+        "meaning": "support",
+        "inputs": [],
+        "outputs": [],
+        "schema_digest": "3851d0dfde477936f6d5982bf5eca41e8c5f1ff50d7fbd82f011f848d8edef39",
+        "options": [
+          {
+            "field": "contract_version",
+            "type": "integer",
+            "required": false
+          },
+          {
+            "field": "tool",
+            "type": "string",
+            "required": false
+          },
+          {
+            "field": "limit",
+            "type": "integer",
+            "required": false
+          },
+          {
+            "field": "cursor",
+            "type": "string",
+            "required": false
+          }
+        ],
+        "units": {},
+        "continuation": {
+          "field": "cursor",
+          "type": "string",
+          "next": "next_cursor",
+          "terminal": null,
+          "query": "same_selection"
+        },
+        "approval": "none",
+        "availability": "unknown",
+        "reason": "not_probed",
+        "effect": "read",
+        "private": false,
+        "probe": null,
+        "proofs": [
+          "native_status"
+        ],
+        "limits": {
+          "request_bytes": 524288,
+          "timeout_seconds": 600
+        },
+        "native_only": null,
+        "details": {}
+      }
+    ],
+    "next_cursor": null,
+    "warnings": []
+  },
+  "stale_request": {
+    "contract_version": 1,
+    "tool": "capabilities",
+    "limit": 20,
+    "cursor": "invalid"
+  },
+  "stale_response": {
+    "contract_version": 1,
+    "server": "file_metadata",
+    "status": "error",
+    "operations": [],
+    "next_cursor": null,
+    "warnings": [
+      "stale_cursor"
+    ]
+  }
+}
