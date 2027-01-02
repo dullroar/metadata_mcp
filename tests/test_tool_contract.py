@@ -12,6 +12,8 @@ import server
 from mcp_tools import boundary, native
 
 TOOLS = {
+    "transfer_webp_metadata",
+    "inventory_webp_source", "verify_webp_metadata",
     "inventory_suffixes", "preserve_metadata", "verify_metadata_record",
     "read_burst_manifest", "compare_photo_metadata",
     "query_sqlite", "largest_files", "inspect_container", "list_roots", "search_landmarks", "read_date_manifest", "capabilities", "inspect_file", "read_document_attributes", "read_metadata", "write_metadata",

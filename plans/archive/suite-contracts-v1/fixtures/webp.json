@@ -1,0 +1,692 @@
+{
+  "tagged_still": {
+    "contract_version": 1,
+    "preview": {
+      "policy": "webp-preserve-v1",
+      "source": {
+        "size": 1234,
+        "sha256": "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"
+      },
+      "inventory": {
+        "fields": {
+          "title": {
+            "mode": "typed",
+            "namespace": "xmp.dc",
+            "representation": "utf8",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "532eaabd9574880dbf76b9b8cc00832c20a6ec113d682299550d7a6e0f345e25"
+            ]
+          },
+          "capture_time": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "seconds",
+            "count": 1,
+            "values_sha256": [
+              "a63d99523d1924835b63124844e5688fb7f1ff21fc4ac36bfbc5ad2f61f4e67f"
+            ]
+          },
+          "subseconds": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 3,
+            "unit": "seconds",
+            "count": 1,
+            "values_sha256": [
+              "629f4cf9337b0d0c76f305d860f98894cfa8c279516b425747514ca8710deb97"
+            ]
+          },
+          "offset": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "minutes",
+            "count": 1,
+            "values_sha256": [
+              "68c78424059fb82fc48ebf67ba1049abfaede0c10e1e3d3f5b26ac2f4a3959e3"
+            ]
+          },
+          "orientation": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "uint16",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+            ]
+          },
+          "camera_make": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "4a85827ad80e8635fb4a2b41a3fce1d0f23ba1eb27db0aa84113a7b0ca415d42"
+            ]
+          },
+          "camera_model": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "d3f4ae42faffcb3cb2bdb3f5c577c837018b574982cac0dfce0b3def007f3eaa"
+            ]
+          },
+          "rights": {
+            "mode": "typed",
+            "namespace": "xmp.dc",
+            "representation": "utf8",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "d029f87e3d80f8fd9b1be67c7426b4cc1ff47b4a9d0a8461c826a59d8c5eb6cd"
+            ]
+          },
+          "keywords": {
+            "mode": "typed",
+            "namespace": "xmp.dc",
+            "representation": "utf8",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "b1f51a511f1da0cd348b8f8598db32e61cb963e5fc69e2b41485bf99590ed75a",
+              "16477688c0e00699c6cfa4497a3612d7e83c532062b64b250fed8908128ed548"
+            ]
+          },
+          "gps": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "rational",
+            "precision": 6,
+            "unit": "degrees",
+            "count": 1,
+            "values_sha256": [
+              "fab7bcb9e16f205130d4fa3cc5705d3bfca72f42f902966e5bd3d5c7ff30fe59"
+            ]
+          }
+        },
+        "blocks": {
+          "exif": {
+            "mode": "bytes",
+            "count": 1,
+            "sha256": "9f03b95beece0e65f165422d173142b29a93b4ec267386158f6d8b8a79d235e7"
+          },
+          "xmp": {
+            "mode": "bytes",
+            "count": 1,
+            "sha256": "faf36afdfbef88fbc5567b876c57be7431d3cf27f6a2209177db13d331d82752"
+          },
+          "iptc": "absent",
+          "icc": "absent",
+          "thumbnail": "absent",
+          "unknown": "absent",
+          "motion": "absent",
+          "ancillary": "absent"
+        },
+        "conflicts": false,
+        "exclusions": []
+      },
+      "record_sha256": "6c8b4535ccc87f19061c4646189e33d78f01c8b63dc4e3cb2f630b1796ee93b6",
+      "staged": {
+        "size": 456,
+        "sha256": "c7ff6dcd94d7161eff5da0585684a8d16fb00090c0f38336d31950819e2f2003"
+      },
+      "tools": {
+        "encoder": {
+          "id": "encoder",
+          "version": "1.0"
+        },
+        "writer": {
+          "id": "writer",
+          "version": "1.0"
+        },
+        "pixel_reader": {
+          "id": "pixel_reader",
+          "version": "1.0"
+        },
+        "metadata_reader": {
+          "id": "metadata_reader",
+          "version": "1.0"
+        }
+      },
+      "private": true,
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "transfer": {
+      "status": "verified",
+      "preview_sha256": "0b1492e2aaa362cf8af8c5bc1945aff9ecc1f81b4db550fe5f815e69aa0d9b10",
+      "encoder": {
+        "id": "encoder",
+        "version": "1.0"
+      },
+      "writer": {
+        "id": "writer",
+        "version": "1.0"
+      },
+      "final": {
+        "size": 987,
+        "sha256": "2443630b4620165c8b173e7265e17526fe2787ae594364dd6d839ad58f2fc007"
+      },
+      "redacted": false
+    },
+    "source_record": {
+      "status": "verified",
+      "source_sha256": "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d",
+      "record_sha256": "6c8b4535ccc87f19061c4646189e33d78f01c8b63dc4e3cb2f630b1796ee93b6"
+    },
+    "pixels": {
+      "status": "verified",
+      "source_sha256": "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d",
+      "final_sha256": "2443630b4620165c8b173e7265e17526fe2787ae594364dd6d839ad58f2fc007",
+      "preview_sha256": "0b1492e2aaa362cf8af8c5bc1945aff9ecc1f81b4db550fe5f815e69aa0d9b10",
+      "reader": {
+        "id": "pixel_reader",
+        "version": "1.0"
+      },
+      "lossless": true,
+      "coverage": "full_rgba8_including_transparent_rgb",
+      "source": {
+        "layout": "jpeg",
+        "structure_valid": true,
+        "width": 3,
+        "height": 2,
+        "frames": 1,
+        "orientation": 1,
+        "color": "unprofiled_srgb",
+        "samples": 24,
+        "rgba_sha256": "1249f09695914cc8bfcdf7d4fb32347985a4e6616c4d44d88938c1b3902ffdc9"
+      },
+      "final": {
+        "layout": "webp",
+        "structure_valid": true,
+        "width": 3,
+        "height": 2,
+        "frames": 1,
+        "orientation": 1,
+        "color": "unprofiled_srgb",
+        "samples": 24,
+        "rgba_sha256": "1249f09695914cc8bfcdf7d4fb32347985a4e6616c4d44d88938c1b3902ffdc9"
+      }
+    },
+    "embedded": {
+      "status": "verified",
+      "source_sha256": "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d",
+      "final_sha256": "2443630b4620165c8b173e7265e17526fe2787ae594364dd6d839ad58f2fc007",
+      "preview_sha256": "0b1492e2aaa362cf8af8c5bc1945aff9ecc1f81b4db550fe5f815e69aa0d9b10",
+      "reader": {
+        "id": "metadata_reader",
+        "version": "1.0"
+      },
+      "origin": "final_webp",
+      "inventory": {
+        "fields": {
+          "title": {
+            "mode": "typed",
+            "namespace": "xmp.dc",
+            "representation": "utf8",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "532eaabd9574880dbf76b9b8cc00832c20a6ec113d682299550d7a6e0f345e25"
+            ]
+          },
+          "capture_time": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "seconds",
+            "count": 1,
+            "values_sha256": [
+              "a63d99523d1924835b63124844e5688fb7f1ff21fc4ac36bfbc5ad2f61f4e67f"
+            ]
+          },
+          "subseconds": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 3,
+            "unit": "seconds",
+            "count": 1,
+            "values_sha256": [
+              "629f4cf9337b0d0c76f305d860f98894cfa8c279516b425747514ca8710deb97"
+            ]
+          },
+          "offset": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "minutes",
+            "count": 1,
+            "values_sha256": [
+              "68c78424059fb82fc48ebf67ba1049abfaede0c10e1e3d3f5b26ac2f4a3959e3"
+            ]
+          },
+          "orientation": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "uint16",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+            ]
+          },
+          "camera_make": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "4a85827ad80e8635fb4a2b41a3fce1d0f23ba1eb27db0aa84113a7b0ca415d42"
+            ]
+          },
+          "camera_model": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "ascii",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "d3f4ae42faffcb3cb2bdb3f5c577c837018b574982cac0dfce0b3def007f3eaa"
+            ]
+          },
+          "rights": {
+            "mode": "typed",
+            "namespace": "xmp.dc",
+            "representation": "utf8",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "d029f87e3d80f8fd9b1be67c7426b4cc1ff47b4a9d0a8461c826a59d8c5eb6cd"
+            ]
+          },
+          "keywords": {
+            "mode": "typed",
+            "namespace": "xmp.dc",
+            "representation": "utf8",
+            "precision": 0,
+            "unit": "none",
+            "count": 1,
+            "values_sha256": [
+              "b1f51a511f1da0cd348b8f8598db32e61cb963e5fc69e2b41485bf99590ed75a",
+              "16477688c0e00699c6cfa4497a3612d7e83c532062b64b250fed8908128ed548"
+            ]
+          },
+          "gps": {
+            "mode": "typed",
+            "namespace": "exif",
+            "representation": "rational",
+            "precision": 6,
+            "unit": "degrees",
+            "count": 1,
+            "values_sha256": [
+              "fab7bcb9e16f205130d4fa3cc5705d3bfca72f42f902966e5bd3d5c7ff30fe59"
+            ]
+          }
+        },
+        "blocks": {
+          "exif": {
+            "mode": "bytes",
+            "count": 1,
+            "sha256": "9f03b95beece0e65f165422d173142b29a93b4ec267386158f6d8b8a79d235e7"
+          },
+          "xmp": {
+            "mode": "bytes",
+            "count": 1,
+            "sha256": "faf36afdfbef88fbc5567b876c57be7431d3cf27f6a2209177db13d331d82752"
+          },
+          "iptc": "absent",
+          "icc": "absent",
+          "thumbnail": "absent",
+          "unknown": "absent",
+          "motion": "absent",
+          "ancillary": "absent"
+        },
+        "conflicts": false,
+        "exclusions": []
+      }
+    }
+  },
+  "host": {
+    "approved_preview_sha256": "0b1492e2aaa362cf8af8c5bc1945aff9ecc1f81b4db550fe5f815e69aa0d9b10",
+    "current_source": {
+      "size": 1234,
+      "sha256": "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"
+    },
+    "published": {
+      "size": 987,
+      "sha256": "2443630b4620165c8b173e7265e17526fe2787ae594364dd6d839ad58f2fc007"
+    }
+  },
+  "public": {
+    "tagged_still": {
+      "decision": "eligible_for_review",
+      "proofs": [
+        {
+          "scope": "source_record",
+          "status": "verified",
+          "evidence": [
+            "source_record"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "embedded",
+          "status": "verified",
+          "evidence": [
+            "embedded"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "pixels",
+          "status": "verified",
+          "evidence": [
+            "pixels"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "color",
+          "status": "verified",
+          "evidence": [
+            "color"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "privacy",
+          "status": "verified",
+          "evidence": [
+            "privacy"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "provenance",
+          "status": "verified",
+          "evidence": [
+            "provenance"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "policy",
+          "status": "verified",
+          "evidence": [
+            "policy"
+          ],
+          "limits": []
+        }
+      ]
+    },
+    "missing_readback": {
+      "decision": "hold",
+      "proofs": [
+        {
+          "scope": "source_record",
+          "status": "unknown",
+          "evidence": [],
+          "limits": [
+            "invalid_evidence"
+          ]
+        },
+        {
+          "scope": "embedded",
+          "status": "unknown",
+          "evidence": [],
+          "limits": [
+            "invalid_evidence"
+          ]
+        },
+        {
+          "scope": "pixels",
+          "status": "unknown",
+          "evidence": [],
+          "limits": [
+            "invalid_evidence"
+          ]
+        },
+        {
+          "scope": "color",
+          "status": "unknown",
+          "evidence": [],
+          "limits": [
+            "invalid_evidence"
+          ]
+        },
+        {
+          "scope": "privacy",
+          "status": "unknown",
+          "evidence": [],
+          "limits": [
+            "invalid_evidence"
+          ]
+        },
+        {
+          "scope": "provenance",
+          "status": "unknown",
+          "evidence": [],
+          "limits": [
+            "invalid_evidence"
+          ]
+        },
+        {
+          "scope": "policy",
+          "status": "unknown",
+          "evidence": [],
+          "limits": [
+            "invalid_evidence"
+          ]
+        }
+      ]
+    },
+    "pixel_only": {
+      "decision": "hold",
+      "proofs": [
+        {
+          "scope": "source_record",
+          "status": "unavailable",
+          "evidence": [],
+          "limits": [
+            "unavailable"
+          ]
+        },
+        {
+          "scope": "embedded",
+          "status": "unavailable",
+          "evidence": [],
+          "limits": [
+            "unavailable"
+          ]
+        },
+        {
+          "scope": "pixels",
+          "status": "verified",
+          "evidence": [
+            "pixels"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "color",
+          "status": "unavailable",
+          "evidence": [],
+          "limits": [
+            "unavailable"
+          ]
+        },
+        {
+          "scope": "privacy",
+          "status": "verified",
+          "evidence": [
+            "privacy"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "provenance",
+          "status": "verified",
+          "evidence": [
+            "provenance"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "policy",
+          "status": "verified",
+          "evidence": [
+            "policy"
+          ],
+          "limits": []
+        }
+      ]
+    },
+    "sidecar_only": {
+      "decision": "hold",
+      "proofs": [
+        {
+          "scope": "source_record",
+          "status": "verified",
+          "evidence": [
+            "source_record"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "embedded",
+          "status": "failed",
+          "evidence": [],
+          "limits": [
+            "final_embedded_required"
+          ]
+        },
+        {
+          "scope": "pixels",
+          "status": "verified",
+          "evidence": [
+            "pixels"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "color",
+          "status": "failed",
+          "evidence": [],
+          "limits": [
+            "final_embedded_required"
+          ]
+        },
+        {
+          "scope": "privacy",
+          "status": "verified",
+          "evidence": [
+            "privacy"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "provenance",
+          "status": "verified",
+          "evidence": [
+            "provenance"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "policy",
+          "status": "verified",
+          "evidence": [
+            "policy"
+          ],
+          "limits": []
+        }
+      ]
+    },
+    "title_only": {
+      "decision": "hold",
+      "proofs": [
+        {
+          "scope": "source_record",
+          "status": "verified",
+          "evidence": [
+            "source_record"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "embedded",
+          "status": "failed",
+          "evidence": [],
+          "limits": [
+            "changed"
+          ]
+        },
+        {
+          "scope": "pixels",
+          "status": "verified",
+          "evidence": [
+            "pixels"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "color",
+          "status": "verified",
+          "evidence": [
+            "color"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "privacy",
+          "status": "verified",
+          "evidence": [
+            "privacy"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "provenance",
+          "status": "verified",
+          "evidence": [
+            "provenance"
+          ],
+          "limits": []
+        },
+        {
+          "scope": "policy",
+          "status": "verified",
+          "evidence": [
+            "policy"
+          ],
+          "limits": []
+        }
+      ]
+    }
+  }
+}

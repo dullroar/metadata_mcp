@@ -17,6 +17,9 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
 import mcp_fs_policy as fs
+from . import suite_advertise
+
+_DESCRIPTORS = json.loads(Path(__file__).with_name("descriptors.json").read_bytes())
 
 PathInput = Annotated[str, Field(min_length=1, max_length=1024)]
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -47,6 +50,13 @@ class MetadataMCP(MCPServer):
         tools = await super().list_tools()
         for tool in tools:
             properties = dict(tool.input_schema["properties"])
+            if tool.name == "capabilities":
+                properties.update({
+                    "contract_version": {"type": "integer", "const": 1, "default": None},
+                    "tool": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$", "default": None},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                    "cursor": {"type": "string", "minLength": 1, "maxLength": 4096, "default": None},
+                })
             for key in ("input_root", "output_root"):
                 if key in properties:
                     properties[key] = {**properties[key], "minLength": 1, "maxLength": 1024}
@@ -54,7 +64,18 @@ class MetadataMCP(MCPServer):
         return tools
 
     async def call_tool(self, name, arguments, context=None):
-        for tool in await self.list_tools():
+        tools = await self.list_tools()
+        # Only the empty object calls the native function. page checks the raw
+        # query before the SDK can coerce values or fill in optional fields.
+        if name == "capabilities" and arguments != {}:
+            schemas = {tool.name: (tool.input_schema, tool.output_schema) for tool in tools}
+            protocol = suite_advertise.REVIEWED_PROTOCOL if context is None else context.protocol_version
+            result = suite_advertise.page("file_metadata", _DESCRIPTORS, schemas, protocol, arguments)
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(result))],
+                structured_content=result,
+            )
+        for tool in tools:
             if tool.name == name:
                 if not Draft202012Validator(tool.input_schema).is_valid(arguments):
                     error = BoundaryError("invalid_argument", "Arguments do not match the tool schema.").result()
