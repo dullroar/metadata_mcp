@@ -197,6 +197,10 @@ class HeadParser(HTMLParser):
         self.body = False
         self.ambiguous = False
         self.notices = []
+        self.properties = {}
+        self.titles = []
+        self.title_ends = []
+        self.end = None
         self.starts = [0, *(match.end() for match in re.finditer("\n", text))]
         self.feed(text)
         self.close()
@@ -210,8 +214,16 @@ class HeadParser(HTMLParser):
             self.body = True
             if self.heads > self.closes:
                 self.ambiguous = True
+        elif tag == "title" and self.heads > self.closes:
+            line, column = self.getpos()
+            self.titles.append(self.starts[line - 1] + column + len(self.get_starttag_text()))
         elif tag == "meta" and self.heads > self.closes:
             names = [value.lower() for key, value in attrs if key == "name" and value]
+            if any(name in {"author", "description", "title"} for name in names):
+                if len(names) != 1 or sum(key == "content" for key, _ in attrs) != 1:
+                    self.ambiguous = True
+                line, column = self.getpos()
+                self.properties.setdefault(names[0], []).append((self.starts[line - 1] + column, self.get_starttag_text()))
             if any(name in {"copyright", "rights"} for name in names):
                 if len(names) != 1 or sum(key == "content" for key, _ in attrs) != 1:
                     self.ambiguous = True
@@ -219,56 +231,87 @@ class HeadParser(HTMLParser):
                 self.notices.append((names[0], self.starts[line - 1] + column, self.get_starttag_text()))
 
     def handle_endtag(self, tag):
+        line, column = self.getpos()
+        if tag == "title" and self.heads > self.closes:
+            self.title_ends.append(self.starts[line - 1] + column)
         if tag == "head":
             self.closes += 1
+            self.end = self.starts[line - 1] + column
 
     @property
     def complete(self):
         return self.heads == self.closes == 1 and not self.ambiguous
 
 
-def markdown_replacement(text, value):
+def markdown_update(text, field, value):
+    name = DOCUMENT_KEYS[field][0]
     nodes, uncertain = front_matter(text)
-    if uncertain or "copyright" not in nodes:
-        raise BoundaryError("unsupported_field", "A unique simple copyright scalar is required in leading front matter.")
-    node, offset = nodes["copyright"]
+    if uncertain or (field == "copyright" and "rights" in nodes):
+        raise BoundaryError("unsupported_field", "Use a single unambiguous leading YAML block.")
+    literal = re.sub(r"([\\*_{}\[\]<>#&|~^$\x60])", r"\\\1", value)
+    scalar = json.dumps(literal, ensure_ascii=False)
+    if name not in nodes:
+        newline = "\r\n" if "\r\n" in text else "\n"
+        line = name + ": " + scalar + newline
+        start = YAML_OPEN.match(text)
+        if not start:
+            pos = int(text.startswith("\ufeff"))
+            return text[:pos] + "---" + newline + line + "---" + newline + newline + text[pos:]
+        pos = start.end() + 1
+        return text[:pos] + line + text[pos:]
+    node, offset = nodes[name]
     if (not isinstance(node, yaml.ScalarNode) or node.tag != "tag:yaml.org,2002:str"
             or node.start_mark.line != node.end_mark.line or node.style in {"|", ">"}):
-        raise BoundaryError("unsupported_field", "The copyright value must be a simple text scalar.")
+        raise BoundaryError("unsupported_field", "The target must be a simple text scalar.")
     line_start = text.rfind("\n", 0, offset + node.start_mark.index) + 1
     prefix = text[line_start:offset + node.start_mark.index]
-    if not re.fullmatch(r"copyright:[ \t]+", prefix):
-        raise BoundaryError("unsupported_field", "The copyright key must use the simple top-level form.")
-    # YAML quoting preserves the scalar. Markdown escapes preserve plain text in Pandoc's AST.
-    literal = re.sub(r"([\\`*_{}\[\]<>#&|~^$])", r"\\\1", value)
-    return offset + node.start_mark.index, offset + node.end_mark.index, json.dumps(literal, ensure_ascii=False)
+    if not re.fullmatch(name + r":[ \t]+", prefix):
+        raise BoundaryError("unsupported_field", "Use a simple top-level field.")
+    return text[:offset + node.start_mark.index] + scalar + text[offset + node.end_mark.index:]
 
 
-def html_replacement(text, value):
+def html_update(text, field, value):
     head = HeadParser(text)
-    matches = [(offset, raw) for name, offset, raw in head.notices if name == "copyright"]
-    if not head.complete or len(matches) != 1:
-        raise BoundaryError("unsupported_field", "One copyright meta tag in an explicit head is required.")
+    name = DOCUMENT_KEYS[field][0]
+    if not head.complete or head.end is None:
+        raise BoundaryError("unsupported_field", "One explicit HTML head is required.")
+    encoded = escape(value, quote=True)
+    if field == "title":
+        if head.properties.get(name) or len(head.titles) != len(head.title_ends) or len(head.titles) > 1:
+            raise BoundaryError("unsupported_field", "Multiple or ambiguous titles.")
+        if not head.titles:
+            return text[:head.end] + "<title>" + encoded + "</title>" + text[head.end:]
+        start, stop = head.titles[0], head.title_ends[0]
+        if stop < start or "<" in text[start:stop]:
+            raise BoundaryError("unsupported_field", "Use a single plain title.")
+        return text[:start] + encoded + text[stop:]
+    matches = head.properties.get(name, [])
+    if field == "copyright":
+        if any(key != name for key, _, _ in head.notices):
+            raise BoundaryError("unsupported_field", "Ambiguous rights metadata.")
+        matches = [(offset, raw) for _, offset, raw in head.notices]
+    if not matches:
+        return text[:head.end] + f'<meta name="{name}" content="{encoded}" />' + text[head.end:]
+    if len(matches) != 1:
+        raise BoundaryError("unsupported_field", "A unique meta tag is required.")
     offset, tag = matches[0]
     simple = re.fullmatch(
-        r"""<meta\s+name\s*=\s*(['"])copyright\1\s+content\s*=\s*(['"])(.*?)\2\s*/?>""",
+        rf"""<meta\s+name\s*=\s*(['"]){name}\1\s+content\s*=\s*(['"])(.*?)\2\s*/?>""",
         tag, re.IGNORECASE,
     )
     if simple is None:
-        raise BoundaryError("unsupported_field", "The copyright tag must use the simple quoted form.")
-    return offset + simple.start(3), offset + simple.end(3), escape(value, quote=True)
+        raise BoundaryError("unsupported_field", "Use a simple quoted meta tag.")
+    return text[:offset + simple.start(3)] + encoded + text[offset + simple.end(3):]
 
 
 def text_patch(source, file_format, values, read_exif):
-    if set(values) != {"copyright"}:
-        raise BoundaryError("unsupported_field", "Only copyright has a verified text document write mapping.")
-    value = values["copyright"]
     markdown = file_format == "MARKDOWN"
     reader = "markdown" if markdown else "html"
     text = read_text(source)
-    replacement = markdown_replacement if markdown else html_replacement
-    start, stop, scalar = replacement(text, value)
-    payload = (text[:start] + scalar + text[stop:]).encode("utf-8")
+    update = markdown_update if markdown else html_update
+    for field, value in values.items():
+        text = update(text, field, value)
+    payload = text.encode("utf-8")
     if len(payload) > MAX_DOCUMENT_BYTES:
         raise BoundaryError("limit_exceeded", "The updated document exceeds its size limit.")
 
@@ -276,15 +319,16 @@ def text_patch(source, file_format, values, read_exif):
         path.write_bytes(payload)
 
     def verify(path):
-        semantic = read_document(path, reader, ["copyright"])
-        observations = semantic["fields"]["copyright"]["observations"]
-        if not any(item["native_field"] == "copyright" and item["value"] == value for item in observations):
-            raise BoundaryError("readback_mismatch", "Pandoc did not return the expected copyright.")
-        if not markdown:
-            native = read_exif(path, "HTML", ["copyright"])
-            items = native["fields"]["copyright"]["observations"]
-            if not any(item["native_field"] == "Copyright" and item["value"] == value for item in items):
-                raise BoundaryError("readback_mismatch", "ExifTool did not return the expected copyright.")
+        if path.read_bytes() != payload:
+            raise BoundaryError("readback_mismatch", "The text differs from the planned bytes.")
+        semantic = read_document(path, reader, list(values))["fields"]
+        native = {} if markdown else read_exif(path, "HTML", list(values))["fields"]
+        for field, value in values.items():
+            for details in [semantic[field]] + ([] if markdown else [native[field]]):
+                items = [item.get("value") for item in details["observations"]]
+                if details["status"] != "present" or items not in ([value], [[value]]):
+                    raise BoundaryError("readback_mismatch", "A document property did not match read-back.")
 
-    target = "Pandoc:copyright" if markdown else "HTML:Copyright"
-    return {target: value}, verify, edit
+    prefix = "Pandoc:" if markdown else "HTML:"
+    return {prefix + (DOCUMENT_KEYS[f][0] if markdown else DOCUMENT_KEYS[f][0].title()): v
+            for f, v in values.items()}, verify, edit

@@ -25,9 +25,9 @@ from mcp_tools.expanded import (
 )
 from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
 from mcp_tools.places import PLACE_TAGS, attach_places, private_point
-from mcp_tools import photos
+from mcp_tools import legacy, office, photos, records
 from mcp_tools.database import query_database
-from mcp_tools.workflows import ScanDepth, audit, audit_page, largest, compare, export_csv, field_status, scan
+from mcp_tools.workflows import ScanDepth, audit, audit_page, largest, compare, export_csv, field_status, scan, suffixes
 from mcp_tools.native import (
     DEFAULT_FIELDS, FORMATS, WRITE_TARGETS, AUDIO_FORMATS, TEXT_FORMATS, FieldName, PreviewToken, SetOperation, Text, WriteField,
     format_for, query, matches, copy_plan, gps_plan, patch_plan, patch_values, read_fields, read_catalog_fields, strip_plan, write_derivative,
@@ -341,8 +341,15 @@ def capabilities() -> dict[str, Any]:
     try:
         return {"version": version(),
                 "extensions": FORMATS,
-                "derivative_writes": sorted(set(WRITE_TARGETS) | set(AUDIO_FORMATS.values()) | set(TEXT_FORMATS.values())),
-                "archive": ["read_burst_manifest", "compare_photo_metadata", "largest_files", "inspect_container", "query_sqlite", "audit_metadata"],
+                "derivative_writes": sorted(set(WRITE_TARGETS) | set(AUDIO_FORMATS.values()) |
+                                            set(TEXT_FORMATS.values()) | office.WRITABLE),
+                "transfer_fields": list(DEFAULT_FIELDS),
+                "document_fields": office.CAPABILITIES,
+                "legacy_read_only": sorted(set(legacy.FORMATS.values())),
+                "record_coverage": records.COVERAGE,
+                "archive": ["read_burst_manifest", "compare_photo_metadata", "largest_files", "inspect_container",
+                            "query_sqlite", "audit_metadata", "inventory_suffixes", "preserve_metadata",
+                            "verify_metadata_record"],
                 "audit_page_size": 100, "input_roots": ["default", *sorted(read_roots())],
                 "output_roots": ["default"],
                 "named_inputs": ["inspect_file", "read_metadata", "read_date_manifest", "search_landmarks"],
@@ -679,6 +686,43 @@ def query_sqlite(
         return exc.result()
     except OSError:
         return BoundaryError("unreadable", "Cannot open the snapshot.").result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def inventory_suffixes(directory: PathInput) -> dict[str, Any]:
+    """Count files, online placeholders and bytes by suffix. Check skipped paths. No content reads."""
+    try:
+        return response_within_limit(suffixes(directory))
+    except BoundaryError as exc:
+        return exc.result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def preserve_metadata(
+    source: PathInput, destination: PathInput, preview: bool = True,
+    expected_preview: PreviewToken | None = None,
+) -> dict[str, Any]:
+    """Save private raw metadata blocks to a new .metadata.json. Review scope and exclusions first."""
+    try:
+        return records.preserve(source, destination, preview, expected_preview)
+    except BoundaryError as exc:
+        return exc.result()
+    except OSError:
+        return BoundaryError("unreadable", "Cannot stage or read the private record.").result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def verify_metadata_record(source: PathInput, record: PathInput) -> dict[str, Any]:
+    """Byte-check a private .metadata.json or closed JPEG .sqlite marker ledger against the original."""
+    try:
+        return records.verify(source, record)
+    except BoundaryError as exc:
+        return exc.result()
+    except OSError:
+        return BoundaryError("unreadable", "Cannot read the private record or source.").result()
 
 
 @mcp.tool(structured_output=True)

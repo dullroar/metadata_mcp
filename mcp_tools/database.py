@@ -39,7 +39,7 @@ def value(item):
     return item
 
 
-def query_database(path, statement, limit):
+def query_database(path, statement, limit, *, jpeg_expected=None):
     _, file = local_path(path, max_bytes=None)
     before = revision(file)
     if any(os.path.lexists(str(file) + suffix) for suffix in ("-wal", "-shm", "-journal")):
@@ -72,7 +72,14 @@ def query_database(path, statement, limit):
                 statement = ("SELECT name, type, sql FROM sqlite_schema "
                              "WHERE type IN ('table','view') ORDER BY name")
             db.set_authorizer(authorize)
-            cursor = db.execute(statement)
+            if jpeg_expected is not None:
+                sha, expected = jpeg_expected
+                cursor = db.execute("SELECT seq,marker,payload FROM metadata WHERE sha=? ORDER BY seq", (sha,))
+                if (any(cursor.fetchone() != entry for entry in expected)
+                        or cursor.fetchone() is not None):
+                    raise BoundaryError("readback_mismatch", "JPEG marker count, order or payload differs.")
+            else:
+                cursor = db.execute(statement)
             if cursor.description is None:
                 raise BoundaryError("invalid_argument", "Expected a SELECT query.")
             columns = [field[0] for field in cursor.description]

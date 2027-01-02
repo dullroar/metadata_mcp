@@ -176,9 +176,20 @@ def canonical(item):
 
 def compare(left, right, fields):
     differences = {}
+    validation = {}
     for field in fields:
         before = left["fields"][field]
         after = right["fields"][field]
+        if field in {"location", "device_identifier"}:
+            validation[field] = "presence_only"
+        elif before["status"] != "present" or after["status"] != "present":
+            validation[field] = "unverified"
+        elif canonical(before) != canonical(after):
+            validation[field] = "changed"
+        elif len(canonical(before)[2]) == 1:
+            validation[field] = "matches"
+        else:
+            validation[field] = "ambiguous"
         if before == after:
             continue
         differences[field] = {
@@ -187,7 +198,7 @@ def compare(left, right, fields):
         }
     return {
         "status": "ok", "left_format": left["format"], "right_format": right["format"],
-        "ignored": IGNORED_FIELDS, "differences": differences,
+        "ignored": IGNORED_FIELDS, "differences": differences, "validation": validation,
     }
 
 
@@ -356,6 +367,26 @@ def explorer_manifest(root, top, rows, counts):
         entries.append(dict(row, path=name, folder=parent.relative_to(root).as_posix(), arguments=""))
     return dict(format="ranked-folders-v1", root_id=fingerprint(str(root)),
                 coverage=coverage(counts), rows=entries)
+
+
+def suffixes(directory):
+    """Count names without opening files. Do not return arbitrary filename fragments."""
+    root = directory_root(directory)
+    counts = Counter()
+    groups = {}
+    for name, info, offline in inventory(root, None, 1_000_000, request_deadline(), counts):
+        suffix = Path(name).suffix.lower()
+        if not suffix:
+            suffix = "(none)"
+        elif len(suffix) > 16 or not suffix[1:].isascii() or not suffix[1:].isalnum():
+            suffix = "(other)"
+        if suffix not in groups and len(groups) >= 500:
+            raise BoundaryError("limit_exceeded", "Use a smaller directory to group suffixes.")
+        row = groups.setdefault(suffix, dict(files=0, logical_bytes=0, online_only=0))
+        row["files"] += 1
+        row["logical_bytes"] += info.st_size
+        row["online_only"] += int(offline)
+    return {**coverage(counts), "suffixes": dict(sorted(groups.items()))}
 
 
 def largest(directory, limit, destination, preview, expected_preview, explorer=False):
