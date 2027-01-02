@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import server
@@ -167,6 +168,26 @@ class Movies(unittest.TestCase):
             if reason == "timed_metadata":
                 self.assertEqual(result["movie"]["timed_metadata"], "detected")
             self.assertNotIn("private", json.dumps(result))
+
+    def test_path_and_handle_clocks_are_checked_separately(self):
+        sparse(self.path, self.parts[".mp4"], 4096, False)
+        info = self.path.stat()
+        values = {k: getattr(info, k) for k in ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")}
+        values["st_ctime_ns"] += 100
+        handle = SimpleNamespace(**values)
+        with patch.object(os, "fstat", return_value=handle):
+            _, result, _, _ = movies.snapshot(self.path.name, movies.request_deadline())
+        self.assertEqual(result["source_sha256"], hashlib.sha256(self.path.read_bytes()).hexdigest())
+        for name in values:
+            changed = SimpleNamespace(**{**values, name: values[name] + 1})
+            checks = [(handle, changed)]
+            if name != "st_ctime_ns":
+                checks.append((changed, changed))
+            for stamps in checks:
+                with self.subTest(name=name), patch.object(os, "fstat", side_effect=stamps):
+                    with self.assertRaises(movies.MovieError) as failure:
+                        movies.snapshot(self.path.name, movies.request_deadline())
+                    self.assertEqual(failure.exception.reason, "source_changed")
 
     def test_extended_sizes_and_change_during_hash(self):
         brand, moov, media = self.parts[".mp4"]

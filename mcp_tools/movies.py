@@ -155,11 +155,15 @@ def snapshot(source, deadline, *, record=False, root_id="default"):
     if length > (RECORD_BYTES if record else FIELD_BYTES):
         raise MovieError("record_source_limit" if record else "field_source_limit", "limit_exceeded")
     with path.open("rb", buffering=0) as stream:
-        if stamp(before) != stamp(os.fstat(stream.fileno())):
+        opened = os.fstat(stream.fileno())
+        # On Windows stat and fstat can report different ctime semantics.
+        # Check that clock within each view, never across the two views.
+        if not os.path.samestat(before, opened) or (
+                before.st_size, before.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
             raise MovieError("source_changed", "conflict")
         blocks, coverage = headers(stream, length, deadline)
         digest = hash_source(stream, length, deadline)
-        if stamp(before) != stamp(os.fstat(stream.fileno())) or stamp(before) != stamp(path.stat()):
+        if stamp(opened) != stamp(os.fstat(stream.fileno())) or stamp(before) != stamp(path.stat()):
             raise MovieError("source_changed", "conflict")
     check_time(deadline)
     return path, dict(format=kind, source_bytes=length, source_sha256=digest), blocks, coverage
