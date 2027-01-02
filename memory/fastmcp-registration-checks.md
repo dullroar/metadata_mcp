@@ -4,6 +4,13 @@ gist: "Read when: writing or debugging a test that verifies MCP tool registratio
 
 # MCP registration checks
 
+- 2027-01-01 - Two servers reported version 2.6.0 with different tool lists.
+  Only one exposed `preserve_metadata` and `verify_metadata_record`.
+  Check the connected server's `tools/list` and `capabilities.record_coverage`
+  before you plan a private record. If discovery differs from a fresh stdio
+  test, check the registered interpreter and checkout, then reconnect and
+  compare again.
+
 - 2026-12-30 - With MCP SDK 2.x, `MetadataMCP` extends `MCPServer`. In
   [the contract test](../tests/test_tool_contract.py), iterate over
   `await server.mcp.list_tools()` and use `tool.input_schema`. In
