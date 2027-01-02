@@ -206,6 +206,16 @@ def run_command(arguments: list[str], *, stdin=subprocess.DEVNULL) -> tuple[int,
         _native_slots.release()
 
 
+def _native_environment(executable):
+    # Some Windows launchers inherit C.UTF-8 from a Unix shell. The bundled
+    # Perl falls back to C with a warning even before it opens the input.
+    if os.name != "nt" or executable != (os.environ.get("EXIFTOOL") or "exiftool.exe"):
+        return None
+    replacements = {key: "C" for key in ("LANG", "LC_ALL", "LC_CTYPE")
+                    if os.environ.get(key) == "C.UTF-8"}
+    return {**os.environ, **replacements} if replacements else None
+
+
 def _capture_command(arguments, deadline, stdin):
     lock = Lock()
     buffers = [bytearray(), bytearray()]
@@ -214,6 +224,7 @@ def _capture_command(arguments, deadline, stdin):
     try:
         process = subprocess.Popen(
             arguments, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=_native_environment(arguments[0]),
         )
     except FileNotFoundError as exc:
         raise BoundaryError("backend_unavailable", "The required command is unavailable.") from exc
