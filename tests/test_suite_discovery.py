@@ -5,7 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, redirect_stderr
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
@@ -25,6 +25,20 @@ DESCRIPTORS = json.loads(Path(suite_advertise.__file__).with_name("descriptors.j
 WEBP = json.loads((FIXTURES / "webp.json").read_bytes())
 PROOF = Draft202012Validator(json.loads((FIXTURES / "webp-proof.schema.json").read_bytes()))
 V1 = {"contract_version": 1}
+
+
+def setUpModule():
+    # unittest already has its own result stream. Replay client and server
+    # diagnostics after the module so a log line cannot split a test ID.
+    log = unittest.enterModuleContext(tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace"))
+
+    def replay():
+        log.seek(0)
+        for line in log:
+            sys.stderr.write(line)
+
+    unittest.addModuleCleanup(replay)
+    unittest.enterModuleContext(redirect_stderr(log))
 
 
 def digest(value):
@@ -51,7 +65,7 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
             command=sys.executable, args=[str(Path(server.__file__).resolve())],
             cwd=self.root, env={**self.env, "PATH": str(self.root)},
         )
-        async with stdio_client(params) as streams, ClientSession(*streams) as session:
+        async with stdio_client(params, errlog=sys.stderr) as streams, ClientSession(*streams) as session:
             initialized = await session.initialize()
             yield session, initialized.protocol_version
 

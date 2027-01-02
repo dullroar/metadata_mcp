@@ -16,7 +16,7 @@ from mcp.client.stdio import stdio_client
 
 import server
 from mcp_tools import native, webp_transfer
-from test_suite_discovery import PROOF, WEBP, digest
+from test_suite_discovery import PROOF, WEBP, digest, setUpModule
 from test_webp_inventory import APP_EXIF, APP_XMP, XMP, app, chunk, exif, jpeg, png, webp
 
 
@@ -311,7 +311,7 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
             command=sys.executable, args=[str(Path(server.__file__).resolve())], cwd=root,
             env=dict(METADATA_INPUT_ROOT=str(root), METADATA_OUTPUT_ROOT=str(root)),
         )
-        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        async with stdio_client(params, errlog=sys.stderr) as streams, ClientSession(*streams) as client:
             await client.initialize()
 
             async def call(name, **args):

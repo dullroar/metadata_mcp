@@ -18,7 +18,7 @@ from mcp.client.stdio import stdio_client
 
 import server
 from mcp_tools import native
-from test_suite_discovery import PROOF, WEBP
+from test_suite_discovery import PROOF, WEBP, setUpModule
 
 # The 16 by 16 JPEG in smoke_stdio, without the encoder comment.
 JPEG = base64.b64decode(
@@ -358,7 +358,7 @@ class PrivateWireTests(unittest.IsolatedAsyncioTestCase):
             Path(root, final).write_bytes(webp())
             params = StdioServerParameters(command=sys.executable, args=[str(Path(server.__file__).resolve())],
                                            cwd=root, env=dict(METADATA_INPUT_ROOT=root, METADATA_OUTPUT_ROOT=root))
-            async with stdio_client(params) as streams, ClientSession(*streams) as session:
+            async with stdio_client(params, errlog=sys.stderr) as streams, ClientSession(*streams) as session:
                 await session.initialize()
                 pair = dict(source=source, final=final, source_sha256=sha256(jpeg()).hexdigest(),
                             final_sha256=sha256(webp()).hexdigest(), preview_sha256=APPROVAL)
