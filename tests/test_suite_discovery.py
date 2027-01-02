@@ -117,6 +117,21 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
             untested = await self.discover(client, dict(V1, tool="read_metadata"))
             self.assertEqual(untested["operations"], [DESCRIPTORS["read_metadata"]])
 
+    async def test_private_webp_read_descriptors(self):
+        reads = ("inventory_webp_source", "verify_webp_metadata")
+        self.assertEqual(digest({k: DESCRIPTORS[k] for k in reads}),
+                         "e26b1cab66b7333a54ae1c935167ba6f8f47d8037fec767c6d64b76e0b523c01")
+        async with self.session() as (client, _):
+            for name in reads:
+                page = await self.discover(client, dict(V1, tool=name))
+                self.assertEqual(page["operations"], [DESCRIPTORS[name]])
+                row, = page["operations"]
+                self.assertEqual((row["private"], row["effect"], row["approval"]), (True, "read", "none"))
+                self.assertEqual(row["limits"]["timeout_seconds"], 1800)
+                roles = ["source"] if name == reads[0] else ["source", "final"]
+                self.assertEqual([entry["field"] for entry in row["inputs"]], roles)
+                self.assertEqual([entry["role"] for entry in row["inputs"]], roles)
+
     async def test_stdio_negotiated_digest(self):
         with patch("mcp.client.session.LATEST_HANDSHAKE_VERSION", "2025-06-18"):
             async with self.session() as (client, protocol):
