@@ -132,6 +132,20 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([entry["field"] for entry in row["inputs"]], roles)
                 self.assertEqual([entry["role"] for entry in row["inputs"]], roles)
 
+    async def test_private_webp_transfer_descriptor(self):
+        name = "transfer_webp_metadata"
+        self.assertEqual(digest(DESCRIPTORS[name]),
+                         "c32a552f8d1b2b94c9a2354f5c23cb0e9853eb913bb09b3bc67eb74fea794b93")
+        async with self.session() as (client, _):
+            page = await self.discover(client, dict(V1, tool=name))
+            self.assertEqual(page["operations"], [DESCRIPTORS[name]])
+            row, = page["operations"]
+            self.assertEqual((row["private"], row["effect"], row["approval"]), (True, "preview", "preview_token"))
+            self.assertEqual(row["limits"]["timeout_seconds"], 7200)
+            for group, roles in (("inputs", ["source", "staged"]), ("outputs", ["destination"])):
+                self.assertEqual([entry["field"] for entry in row[group]], roles)
+                self.assertEqual([entry["role"] for entry in row[group]], roles)
+
     async def test_stdio_negotiated_digest(self):
         with patch("mcp.client.session.LATEST_HANDSHAKE_VERSION", "2025-06-18"):
             async with self.session() as (client, protocol):

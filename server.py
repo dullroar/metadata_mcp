@@ -25,7 +25,7 @@ from mcp_tools.expanded import (
 )
 from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
 from mcp_tools.places import PLACE_TAGS, attach_places, private_point
-from mcp_tools import legacy, office, photos, records, webp_inventory
+from mcp_tools import legacy, office, photos, records, webp_inventory, webp_transfer
 from mcp_tools.database import query_database
 from mcp_tools.workflows import ScanDepth, audit, audit_page, largest, compare, export_csv, field_status, scan, suffixes
 from mcp_tools.native import (
@@ -735,6 +735,27 @@ def inventory_webp_source(source: PathInput) -> dict[str, Any]:
         return exc.result()
     except OSError:
         return BoundaryError("unreadable", "Cannot read the private source.").result()
+
+
+@mcp.tool(structured_output=True)
+@fs.scoped
+def transfer_webp_metadata(
+    source: PathInput, staged: PathInput, destination: PathInput, record_sha256: PreviewToken,
+    encoder: webp_transfer.Tool, pixel_reader: webp_transfer.Tool, preview: bool = True,
+    expected_preview: PreviewToken = None, preview_sha256: PreviewToken = None,
+) -> dict[str, Any]:
+    """Preview private EXIF and XMP transfer. Apply only to a new WebP with both approval digests."""
+    try:
+        return webp_transfer.transfer(
+            source, staged, destination, record_sha256, encoder, pixel_reader,
+            preview, expected_preview, preview_sha256, request_deadline(),
+        )
+    except BoundaryError as exc:
+        return BoundaryError(exc.code, "Cannot confirm the private WebP transfer.").result()
+    except OSError:
+        return BoundaryError("unreadable", "Cannot stage or read the private WebP.").result()
+    except ValueError:
+        return BoundaryError("invalid_argument", "Cannot process the private transfer.").result()
 
 
 @mcp.tool(structured_output=True)
