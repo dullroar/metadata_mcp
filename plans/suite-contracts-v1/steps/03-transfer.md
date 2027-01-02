@@ -1,6 +1,6 @@
 ---
 id: 03-transfer
-status: pending
+status: done
 depends_on: [02-inventory]
 touches:
   - server.py
@@ -13,9 +13,9 @@ lane: none
 gate: PYTHONPATH=tests python3 -m unittest -v test_webp_transfer test_webp_inventory test_suite_discovery test_tool_contract test_transfer
 requirements: [R2, R3, R4]
 test_level: full
-claimed_by: ""
-claimed_at: ""
-evidence: ""
+claimed_by: codex cli-default
+claimed_at: "2027-01-02T03:53:48Z"
+evidence: gate passed 2027-01-02 at tree 6a0e29c7c94d (driver-verified)
 ---
 
 # Bind private approval to a new WebP derivative
