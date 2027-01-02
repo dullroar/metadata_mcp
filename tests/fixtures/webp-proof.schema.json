@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private WebP preservation evidence v1",
+  "description": "Validate the shape before the decision. Negative observations are valid evidence. Never publish this object. Reject duplicate JSON keys before validation.",
+  "type": "object", "additionalProperties": false,
+  "required": ["contract_version", "preview", "transfer", "source_record", "pixels", "embedded"],
+  "properties": {
+    "contract_version": {"type": "integer", "const": 1},
+    "preview": {"$ref": "#/$defs/preview"},
+    "transfer": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "preview_sha256", "encoder", "writer", "final", "redacted"],
+      "properties": {
+        "status": {"$ref": "#/$defs/status"},
+        "preview_sha256": {"$ref": "#/$defs/hash"},
+        "encoder": {"$ref": "#/$defs/tool"},
+        "writer": {"$ref": "#/$defs/tool"},
+        "final": {"$ref": "#/$defs/file"},
+        "redacted": {"type": "boolean"}
+      }
+    },
+    "source_record": {
+      "description": "The sidecar check covers the source only.",
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "source_sha256", "record_sha256"],
+      "properties": {
+        "status": {"$ref": "#/$defs/status"},
+        "source_sha256": {"$ref": "#/$defs/hash"},
+        "record_sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "pixels": {
+      "$ref": "#/$defs/readback", "unevaluatedProperties": false,
+      "required": ["source", "final", "lossless", "coverage"],
+      "properties": {
+        "source": {"$ref": "#/$defs/decode"},
+        "final": {"$ref": "#/$defs/decode"},
+        "lossless": {"type": "boolean"},
+        "coverage": {"enum": ["full_rgba8_including_transparent_rgb", "partial", "unknown"]}
+      }
+    },
+    "embedded": {
+      "$ref": "#/$defs/readback", "unevaluatedProperties": false,
+      "required": ["origin", "inventory"],
+      "properties": {
+        "origin": {"enum": ["final_webp", "sidecar", "staged", "unknown"]},
+        "inventory": {"$ref": "#/$defs/inventory"}
+      }
+    }
+  },
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64},
+    "positive": {"type": "integer", "minimum": 1},
+    "status": {"enum": ["verified", "absent", "unavailable", "unreadable", "changed", "unsupported", "partial", "failed", "unknown"]},
+    "file": {
+      "type": "object", "additionalProperties": false, "required": ["size", "sha256"],
+      "properties": {"size": {"$ref": "#/$defs/positive"}, "sha256": {"$ref": "#/$defs/hash"}}
+    },
+    "tool": {
+      "description": "Use the canonical implementation ID and exact version of the backend.",
+      "type": "object", "additionalProperties": false, "required": ["id", "version"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"},
+        "version": {"type": "string", "pattern": "^[0-9a-zA-Z][0-9a-zA-Z.+_-]{0,127}$"}
+      }
+    },
+    "preview": {
+      "description": "Pin the SHA-256 of the complete approved private preview. Use sorted keys, ASCII JSON, no spaces and integer numbers. token_sha256 binds the native preview.",
+      "type": "object", "additionalProperties": false,
+      "required": ["policy", "source", "record_sha256", "staged", "inventory", "tools", "private", "token_sha256"],
+      "properties": {
+        "policy": {"const": "webp-preserve-v1"},
+        "source": {"$ref": "#/$defs/file"},
+        "record_sha256": {"$ref": "#/$defs/hash"},
+        "staged": {"$ref": "#/$defs/file"},
+        "inventory": {"$ref": "#/$defs/inventory"},
+        "tools": {
+          "type": "object", "additionalProperties": false,
+          "required": ["encoder", "writer", "pixel_reader", "metadata_reader"],
+          "properties": {
+            "encoder": {"$ref": "#/$defs/tool"}, "writer": {"$ref": "#/$defs/tool"},
+            "pixel_reader": {"$ref": "#/$defs/tool"}, "metadata_reader": {"$ref": "#/$defs/tool"}
+          }
+        },
+        "private": {"type": "boolean"},
+        "token_sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "readback": {
+      "description": "Reopen the final bytes. Bind the observation to the approved inventory, policy and versions.",
+      "type": "object",
+      "required": ["status", "preview_sha256", "source_sha256", "final_sha256", "reader"],
+      "properties": {
+        "status": {"$ref": "#/$defs/status"},
+        "preview_sha256": {"$ref": "#/$defs/hash"},
+        "source_sha256": {"$ref": "#/$defs/hash"},
+        "final_sha256": {"$ref": "#/$defs/hash"},
+        "reader": {"$ref": "#/$defs/tool"}
+      }
+    },
+    "decode": {
+      "description": "Hash all straight RGBA8 samples in row order before any transform. Report the effective orientation.",
+      "type": "object", "additionalProperties": false,
+      "required": ["layout", "structure_valid", "width", "height", "frames", "orientation", "color", "samples", "rgba_sha256"],
+      "properties": {
+        "layout": {"enum": ["jpeg", "png", "webp", "unsupported"]},
+        "structure_valid": {"type": "boolean"},
+        "width": {"$ref": "#/$defs/positive"}, "height": {"$ref": "#/$defs/positive"},
+        "frames": {"$ref": "#/$defs/positive"}, "orientation": {"type": "integer", "minimum": 1, "maximum": 8},
+        "color": {"enum": ["unprofiled_srgb", "profiled", "unknown", "changed"]},
+        "samples": {"$ref": "#/$defs/positive"}, "rgba_sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "inventory": {
+      "description": "Each key identifies one category. Report every occurrence. Classify unlisted data as unknown. Report each omission in exclusions.",
+      "type": "object", "additionalProperties": false,
+      "required": ["fields", "blocks", "conflicts", "exclusions"],
+      "properties": {
+        "fields": {
+          "type": "object", "additionalProperties": {"$ref": "#/$defs/field"},
+          "required": ["title", "capture_time", "subseconds", "offset", "orientation", "camera_make", "camera_model", "rights", "keywords", "gps"],
+          "maxProperties": 10
+        },
+        "blocks": {
+          "type": "object", "additionalProperties": {"$ref": "#/$defs/block"},
+          "required": ["exif", "xmp", "iptc", "icc", "thumbnail", "unknown", "motion", "ancillary"],
+          "maxProperties": 8
+        },
+        "conflicts": {"type": "boolean"},
+        "exclusions": {"type": "array", "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 128}}
+      }
+    },
+    "observation": {"enum": ["absent", "unavailable", "unreadable", "changed", "unsupported", "unknown"]},
+    "field": {
+      "description": "Hash each typed value in order. Preserve the exact representation, units and precision. Count tag occurrences separately from list elements.",
+      "oneOf": [
+        {"$ref": "#/$defs/observation"},
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["mode", "namespace", "representation", "precision", "unit", "count", "values_sha256"],
+          "properties": {
+            "mode": {"const": "typed"},
+            "namespace": {"enum": ["exif", "xmp.dc", "xmp.exif", "xmp.tiff", "xmp.xmp"]},
+            "representation": {"enum": ["ascii", "utf8", "uint16", "rational"]},
+            "precision": {"type": "integer", "minimum": 0},
+            "unit": {"enum": ["none", "seconds", "minutes", "degrees"]},
+            "count": {"$ref": "#/$defs/positive"},
+            "values_sha256": {"type": "array", "minItems": 1, "maxItems": 1024, "items": {"$ref": "#/$defs/hash"}}
+          }
+        }
+      ]
+    },
+    "block": {
+      "description": "Hash the exact metadata payload bytes. Exclude container framing.",
+      "oneOf": [
+        {"$ref": "#/$defs/observation"},
+        {
+          "type": "object", "additionalProperties": false, "required": ["mode", "count", "sha256"],
+          "properties": {
+            "mode": {"const": "bytes"}, "count": {"$ref": "#/$defs/positive"}, "sha256": {"$ref": "#/$defs/hash"}
+          }
+        }
+      ]
+    }
+  }
+}
