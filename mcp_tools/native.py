@@ -108,6 +108,17 @@ for variant in ("AVI", "WMV", "WEBM"):
                           "duration": ("Duration",), "title": ("Title",)}
 
 
+MOVIE_TAGS = {
+    **READ_TAGS["MP4"],
+    "capture_date": ("Keys:CreationDate", "UserData:DateTimeOriginal", "XMP-exif:DateTimeOriginal",
+                     "XMP-xmp:CreateDate", "ItemList:ContentCreateDate"),
+    "camera_model": ("Keys:Model", "UserData:Model", "IFD0:Model"),
+    "location": ("Keys:GPSCoordinates", "UserData:GPSCoordinates", "ItemList:GPSCoordinates", *GPS),
+    "device_identifier": ("Keys:SerialNumber", *SERIALS),
+    "keywords": ("Keys:Keywords", "ItemList:Keyword", "XMP-dc:Subject"),
+}
+
+
 def clean_text(value: str) -> str:
     if any(category(char) in {"Cc", "Cs"} for char in value):
         raise BoundaryError("invalid_argument", "Metadata text cannot contain control characters.")
@@ -274,15 +285,25 @@ def mark_incomplete(details, reason):
     details.update(status="incomplete", observed_status=observed, coverage_issue=reason)
 
 
-def read_exif_fields(path, file_format, fields, *, include_sensitive=False):
-    selectors = READ_TAGS[file_format]
+def read_exif_fields(path, file_format, fields, *, include_sensitive=False, movie=None):
+    selectors = MOVIE_TAGS if movie is not None else READ_TAGS[file_format]
     tags = tuple(tag for field in fields for tag in selectors.get(field, ()))
     if file_format in {"MP4", "MOV", "3GP"}:
         tags += ("HandlerType",)
         if "copyright" in fields:
             tags += ("Copyright", "Rights")
+    if movie is not None:
+        tags += ("Composite:Rotation",)
     data = query(path, file_format, tags, allow_warnings=True)
     warned = data.pop("Warning", False)
+    if movie is not None:
+        rotation = data.get("Composite:Rotation")
+        if type(rotation) not in (int, float) or rotation not in (0, 90, 180, 270):
+            movie["issues"].append("unverified_rotation")
+            rotation = None
+        if warned:
+            movie["issues"].append("native_warning")
+        movie["rotation_degrees"] = rotation
     track_types = {
         key.split(":")[0]: value
         for key, value in data.items() if key.startswith("Track") and key.endswith(":HandlerType")
@@ -308,13 +329,18 @@ def read_exif_fields(path, file_format, fields, *, include_sensitive=False):
                     value = str(value)
                 if is_list and isinstance(value, str):
                     value = [value]
-            if field == "date" and value == "0000:00:00 00:00:00":
+            if (field == "date" or movie is not None and field == "capture_date") and value == "0000:00:00 00:00:00":
                 value = None
             items.append(observation(
                 field, "exiftool", group, parts[-1], value, original_type, source=key, json_type=json_type,
                 include_sensitive=include_sensitive,
             ))
         details = summarize(field, items)
+        if movie is not None and field != "copyright":
+            values = {json.dumps(item["value"], sort_keys=True) for item in items
+                      if item["status"] == "present" and "value" in item}
+            if len(values) > 1:
+                details["status"] = "conflicting"
         if warned:
             mark_incomplete(details, "native_warning")
         elif file_format in {"MP4", "MOV", "3GP"}:

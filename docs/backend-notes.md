@@ -135,7 +135,8 @@ They are server policy limits. The native engines can have different limits.
   files processed. Sort by path. Report limit hits and
   unprocessed files. Use at most two concurrent backend calls, a five-second
   per-call deadline, a 60-second request deadline, and a 1 MiB native output cap.
-  Limit source size to 64 MiB per file and 256 MiB per request. Limit Pandoc
+  Limit source size to 64 MiB per file and 256 MiB per request, except for
+  [single movie reads and records](tool-reference.md#movie-reads). Limit Pandoc
   input to 2 MiB. Limit CSV output to 1 MiB and structured responses to 128 KiB.
 - Field enums are `copyright`, `creator`, `description`, `title`, `subject`,
   `date`, `capture_date`, `language`, `keywords`, `camera_model`,
