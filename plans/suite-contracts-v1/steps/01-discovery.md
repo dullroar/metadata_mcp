@@ -1,6 +1,6 @@
 ---
 id: 01-discovery
-status: pending
+status: done
 depends_on: []
 touches:
   - plans/AGENTS.md
@@ -16,9 +16,9 @@ lane: none
 gate: python3 scripts/build_indexes.py && PYTHONPATH=tests python3 -m unittest -v test_suite_discovery test_tool_contract
 requirements: [R1, R2]
 test_level: full
-claimed_by: ""
-claimed_at: ""
-evidence: ""
+claimed_by: codex cli-default
+claimed_at: "2027-01-02T03:23:20Z"
+evidence: gate passed 2027-01-02 at tree c653c896e55a (driver-verified)
 ---
 
 # Serve v1 discovery and preserve native calls
@@ -76,6 +76,55 @@ roster. The new tests work in Docker discovery and outside the plan.
 
 Record the command, result, date, revision and skips in evidence. Follow
 the [goal](../goal.md) for incomplete work. Commit on the step branch.
+
+### Command results
+
+On 2027-01-02 UTC, the worktree started at
+`d5bfe31a16812a2574d79dfff63f3508a3f0473e`. The gate used that revision
+with the nine files in `touches` changed. Commit
+`0d1212c52c9bb996e34442f10ff94b2b10857902` contains those changes.
+The next commit adds only this evidence.
+
+- `git status --short --branch` and `git log -5 --oneline` showed a clean
+  step branch at the seed. `git rev-parse HEAD` confirmed each revision.
+- `python3 scripts/plan_preflight.py plans/suite-contracts-v1` reported
+  zero errors and zero notes.
+- `cat`, `head`, `ls`, `rg` and `sed` traced the plan, fixtures, MCP
+  boundary, native calls, tests and Docker inputs. The final `rg` search
+  found no plan paths in the runtime or new tests (exit 1).
+- `python3 -c` probes compared the 32 live schema pairs with the reviewed
+  digests. Only the old capabilities input differed. Two SDK inspection
+  probes raised AttributeError for `mcp.server.Context` and
+  `Context.session`. Inspection of the actual call handler confirmed
+  `context.protocol_version` in MCP 2.4.1. After the edit the direct
+  response matched the filtered example. All five copies matched the
+  supplied files byte for byte.
+- `python3 scripts/build_indexes.py` and `git diff plans/AGENTS.md`
+  showed one new plan entry. `python3 scripts/build_indexes.py --check`
+  and `python3 scripts/check_context.py` returned 0.
+- `PYTHONPATH=tests python3 -m unittest -v test_suite_discovery`
+  stopped at the native partial item test in the sandbox. I interrupted
+  the run (exit 130). A `ps` check saw only its own sandbox.
+  A focused `PYTHONPATH=tests timeout 15s python3 -c` run with
+  `faulthandler` showed the event loop in select and the AnyIO worker
+  waiting on its queue (exit 124).
+- `PYTHONPATH=tests timeout 60s python3 -m unittest -v test_suite_discovery`
+  ran all seven initial tests outside the sandbox (exit 0).
+  `PYTHONPATH=tests python3 -m unittest -v test_suite_discovery.HandoffFixtureTests`
+  ran both added fixture tests in the sandbox (exit 0).
+- `python3 scripts/build_indexes.py && PYTHONPATH=tests python3 -m unittest -v test_suite_discovery test_tool_contract`
+  ran once outside the sandbox (exit 0, 32 tests, zero skips).
+  Stdio used a temporary working directory. It checked the original
+  roster at 2025-11-25 and a negotiated digest at 2025-06-18.
+- `git diff --check`, `git diff --cached --check` and
+  `git diff --cached --stat` showed no whitespace errors and nine
+  scoped files. `git add` and `git commit` saved the implementation.
+  The staged secret scan reported zero findings.
+
+No focused check remains skipped. The driver runs the full level,
+including `bash scripts/test_docker.sh`. Docker discovery and the full
+native smoke test remain unverified here. The WebP fixtures check the
+handoff only. They cannot prove a conversion.
 
 ## Resume notes
 

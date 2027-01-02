@@ -337,7 +337,7 @@ def list_roots() -> dict[str, Any]:
 
 @mcp.tool(structured_output=True)
 def capabilities() -> dict[str, Any]:
-    """Discover read and derivative write formats, archive queries, limits and aliases."""
+    """Discover formats, archive queries, limits and aliases. Pass contract_version=1 for public tool descriptors."""
     try:
         return {"version": version(),
                 "extensions": FORMATS,
