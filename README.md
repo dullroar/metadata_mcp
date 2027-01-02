@@ -1,5 +1,38 @@
 # metadata_mcp
 
+For private movie benchmarking only, start a separate local stdio instance
+with `METADATA_MOVIE_TRIAL=1`. The experimental `transfer_movie` tool takes
+an original `source`, its matching silent HEVC `staged` intermediate and a
+new MP4 `destination`. Verify the two file digests against the encoder receipt
+before applying with `preview=false` and the returned token as `expected_preview`.
+The tool handles a single local media-data region with one AVC video track.
+It rebuilds the video indexes and relocates chunks while retaining non-video
+data and opaque metadata. It checks the resulting sample tables and selected
+header payloads. Header equality excludes codec descriptions and rebuilt indexes.
+It cannot prove the staged pictures belong to the source or that opaque fields
+retain their meaning. Keep the source and follow up with independent field,
+packet, timestamp, playback and image checks. No retirement is authorized.
+Use `preserve_metadata` separately to retain the original headers.
+
+In trial mode `survey_movie_tables` reports selected timing and track
+structure. Transfer v2 handles QuickTime signed offsets in a version-zero
+composition table only with a composition shift box and an exact permutation
+of the decode timeline. Other ambiguous layouts fail. The transfer translates
+length-prefixed handler names to MP4 strings, reattaches recognized complete
+type 5 supplemental data by presentation order, and independently checks
+descriptive, language, display, private and track blocks. Changes to structural
+fields such as brands and compression labels are expected. Supplemental data
+still needs independent decoded-timeline and packet checks by the FFmpeg peer.
+The `language` and `subject` selectors in this mode retain incomplete-layout
+warnings. Opaque byte retention cannot establish application behavior.
+
+Version 3 receipts include separate source and readback fingerprints for
+sample-entry vendor bytes, handler names and non-video sample descriptions.
+The trial reader checks the ordered media handlers against the container
+before interpreting repeated track tags. A data reference cannot override
+the audio or video handler. Unknown boxes, ambiguous track assignments and
+native-reader warnings continue to mark coverage incomplete.
+
 metadata_mcp is a Model Context Protocol server for local file inspection,
 selected embedded metadata, and document front matter. Prefer it when you need
 file and Git context, a metadata inventory, or a verified edit on a supported

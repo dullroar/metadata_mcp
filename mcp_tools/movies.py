@@ -70,7 +70,7 @@ def header(stream, start, end):
     return value[4:8], value, start + size
 
 
-def headers(stream, length, deadline):
+def headers(stream, length, deadline, *, track_order=None):
     """Return ordered non-media blocks, their offsets and conservative coverage evidence."""
     blocks, handlers, issues = [], [], set()
     count = total = media = movies = tracks = 0
@@ -122,6 +122,8 @@ def headers(stream, length, deadline):
         issues.add("unverified_tracks")
     coverage = dict(header_bytes=total, boxes=count, issues=sorted(issues), in_band="not_scanned",
                     timed_metadata="detected" if timed else "unknown" if issues else "not_detected")
+    if track_order is not None and len(handlers) == tracks <= 32:
+        track_order.extend(h.decode("latin1") for h in handlers)
     return blocks, coverage
 
 
@@ -143,7 +145,7 @@ def hash_source(stream, length, deadline):
     return digest.hexdigest()
 
 
-def snapshot(source, deadline, *, record=False, root_id="default"):
+def snapshot(source, deadline, *, record=False, root_id="default", track_order=None):
     if fs.selection_options()["allow_hydration"]:
         raise MovieError("hydration_disabled", "permission_denied")
     _, path = local_path(source, root_id=root_id, max_bytes=None)
@@ -161,7 +163,7 @@ def snapshot(source, deadline, *, record=False, root_id="default"):
         if not os.path.samestat(before, opened) or (
                 before.st_size, before.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
             raise MovieError("source_changed", "conflict")
-        blocks, coverage = headers(stream, length, deadline)
+        blocks, coverage = headers(stream, length, deadline, track_order=track_order)
         digest = hash_source(stream, length, deadline)
         if stamp(opened) != stamp(os.fstat(stream.fileno())) or stamp(before) != stamp(path.stat()):
             raise MovieError("source_changed", "conflict")
@@ -171,7 +173,8 @@ def snapshot(source, deadline, *, record=False, root_id="default"):
 
 def read(source, fields, root_id):
     deadline = request_deadline()
-    path, identity, blocks, coverage = snapshot(source, deadline, root_id=root_id)
+    order = [] if os.environ.get("METADATA_MOVIE_TRIAL") == "1" else None
+    path, identity, blocks, coverage = snapshot(source, deadline, root_id=root_id, track_order=order)
     # Fixed selectors need only headers. Do not follow sample offsets or extract embedded streams.
     with TemporaryDirectory() as tmp:
         projection = Path(tmp) / ("headers" + path.suffix)
@@ -179,7 +182,7 @@ def read(source, fields, root_id):
             for _, _, raw in blocks:
                 out.write(raw)
             out.write(b"\0\0\0\x08mdat")
-        result = native.read_exif_fields(projection, identity["format"], fields, movie=coverage)
+        result = native.read_exif_fields(projection, identity["format"], fields, movie=coverage, track_order=order)
     check_time(deadline)
     for details in result["fields"].values():
         if coverage["issues"] and details["status"] not in {"unsupported", "incomplete"}:

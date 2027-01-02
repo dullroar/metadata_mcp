@@ -285,7 +285,25 @@ def mark_incomplete(details, reason):
     details.update(status="incomplete", observed_status=observed, coverage_issue=reason)
 
 
-def read_exif_fields(path, file_format, fields, *, include_sensitive=False, movie=None):
+def track_projection(data, order):
+    """Resolve a QuickTime media handler only when the container confirms the group."""
+    choices = {}
+    for tag, value in data.items():
+        if tag.startswith("Track") and tag.endswith(":HandlerType"):
+            choices.setdefault(tag.split(":")[0], []).append(value)
+    if not order or len(order) != len(choices):
+        return {}
+    result = {}
+    for i, kind in enumerate(order, 1):
+        group = f"Track{i}"
+        reported = choices.get(group, [])
+        if reported.count(kind) != 1 or any(v not in (kind, "alis", "url ") for v in reported):
+            return {}
+        result[group] = kind
+    return result
+
+
+def read_exif_fields(path, file_format, fields, *, include_sensitive=False, movie=None, track_order=None):
     selectors = MOVIE_TAGS if movie is not None else READ_TAGS[file_format]
     tags = tuple(tag for field in fields for tag in selectors.get(field, ()))
     if file_format in {"MP4", "MOV", "3GP"}:
@@ -308,6 +326,9 @@ def read_exif_fields(path, file_format, fields, *, include_sensitive=False, movi
         key.split(":")[0]: value
         for key, value in data.items() if key.startswith("Track") and key.endswith(":HandlerType")
     }
+    if movie is not None and track_order is not None:
+        track_types = track_projection(data,track_order)
+        movie["handler_layout"] = "matched" if track_types else "unverified"
     result = {}
     for field in fields:
         if field not in selectors:

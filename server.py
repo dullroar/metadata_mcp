@@ -1081,6 +1081,42 @@ def version() -> str:
     return "2.6.0"
 
 
+if os.environ.get("METADATA_MOVIE_TRIAL") == "1":
+    import struct
+    from mcp_tools import movie_transfer, native
+
+    # Treat these as bounded projections. Raw mdhd/elng and metadata dictionaries
+    # are verified independently even if the tag reader has no decoded value.
+    native.MOVIE_TAGS.update(language=("MediaLanguageCode", "ExtendedLanguageTag", "XMP-dc:Language"),
+                             subject=("XMP-dc:Subject", "UserData:Subject", "Keys:Subject"))
+
+    @mcp.tool(structured_output=True)
+    @fs.scoped
+    def survey_movie_tables(source: PathInput) -> dict[str, Any]:
+        """Inspect local sample order, edit structure and tag layout without returning tag values."""
+        try:
+            return response_within_limit(movie_transfer.survey(source))
+        except BoundaryError as exc:
+            return exc.result()
+        except (OSError, ValueError, IndexError, OverflowError, struct.error):
+            return BoundaryError("invalid_argument", "Unsupported movie layout.").result()
+
+    @mcp.tool(structured_output=True)
+    @fs.scoped
+    def transfer_movie(
+        source: PathInput, staged: PathInput, destination: PathInput,
+        preview: bool = True, expected_preview: PreviewToken = None,
+    ) -> dict[str, Any]:
+        """Preview or apply a private MP4 transfer. Retain the original. Verify with compare_movie."""
+        try:
+            return response_within_limit(movie_transfer.transfer(
+                source, staged, destination, preview, expected_preview))
+        except BoundaryError as exc:
+            return exc.result()
+        except (OSError, ValueError, IndexError, OverflowError, struct.error):
+            return BoundaryError("invalid_argument", "Movie layout or transfer failed.").result()
+
+
 if __name__ == "__main__":
     import argparse
 
