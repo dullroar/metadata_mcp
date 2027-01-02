@@ -387,6 +387,14 @@ async def check_core_workflows(root, session):
         assert change["after"]["copyright"]["status"] == "present", change
         after = await call(session, "read_metadata", path=output, fields=["copyright", "title", property_name])
         assert after["fields"][property_name]["observations"][0]["value"] == measured, after
+        if name == "video.mp4":
+            limits = (await call(session, "capabilities"))["movie_metadata"]
+            assert limits["field_source_bytes"] > limits["record_source_bytes"] > (1 << 30)
+            assert after["movie"]["issues"] == [] and after["movie"]["in_band"] == "not_scanned"
+            await apply_preview(session, "preserve_metadata", source=output, destination="movie.metadata.json")
+            proof = await call(session, "verify_metadata_record", source=output, record="movie.metadata.json")
+            assert proof["verified"] and proof["source_bytes"] == after["source_bytes"]
+            assert proof["source_sha256"] == after["source_sha256"]
         assert (root / name).read_bytes() == baseline
     change = await apply_preview(
         session, "set_description", source="original.png", destination="caption.png", description="Sample caption",

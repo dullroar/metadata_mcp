@@ -25,7 +25,7 @@ from mcp_tools.expanded import (
 )
 from mcp_tools.landmarks import LANDMARK_TAGS, Evidence, observe, compare_landmarks
 from mcp_tools.places import PLACE_TAGS, attach_places, private_point
-from mcp_tools import legacy, office, photos, records, webp_inventory, webp_transfer
+from mcp_tools import legacy, movies, office, photos, records, webp_inventory, webp_transfer
 from mcp_tools.database import query_database
 from mcp_tools.workflows import ScanDepth, audit, audit_page, largest, compare, export_csv, field_status, scan, suffixes
 from mcp_tools.native import (
@@ -347,6 +347,7 @@ def capabilities() -> dict[str, Any]:
                 "document_fields": office.CAPABILITIES,
                 "legacy_read_only": sorted(set(legacy.FORMATS.values())),
                 "record_coverage": records.COVERAGE,
+                "movie_metadata": movies.capabilities(),
                 "archive": ["read_burst_manifest", "compare_photo_metadata", "largest_files", "inspect_container",
                             "query_sqlite", "audit_metadata", "inventory_suffixes", "preserve_metadata",
                             "verify_metadata_record"],
@@ -451,6 +452,11 @@ def read_metadata(path: PathInput, fields: MetadataFields | None = None, root_id
     try:
         selected = fields if fields is not None else list(DEFAULT_FIELDS)
         check_selection(selected, 8)
+        if Path(path).suffix.lower() in movies.FORMATS:
+            try:
+                return response_within_limit(movies.read(path, selected, root_id))
+            except OSError:
+                return BoundaryError("unreadable", "Cannot read the movie headers or source.").result()
         _, source = local_path(path, root_id=root_id)
         return response_within_limit(read_fields(source, selected))
     except BoundaryError as exc:

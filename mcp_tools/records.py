@@ -11,10 +11,11 @@ from time import monotonic
 
 import mcp_fs_policy as fs
 
+from . import movies
 from .boundary import BoundaryError, MAX_FILE_BYTES, local_path, request_deadline
 
-MAX_BLOCKS = 4096
-MAX_RAW = 12 << 20
+MAX_BLOCKS = movies.MAX_BOXES
+MAX_RAW = movies.MAX_HEADER
 MAX_RECORD = 18 << 20
 COVERAGE = {
     "JPEG": "APP0-APP15 and COM, including repeated markers between scans",
@@ -191,84 +192,47 @@ def mp3(data):
         yield "ID3v1", len(data)-128, len(data)
 
 
-def movie(stream, length):
-    pos = 0
-    media = movie_header = False
-    while pos < length:
-        stream.seek(pos)
-        header = stream.read(8)
-        require(len(header) == 8)
-        name = header[4:]
-        size = int.from_bytes(header[:4], "big") or length - pos
-        extended = size == 1
-        if extended:
-            size = int.from_bytes(stream.read(8), "big")
-        require(size >= (16 if extended else 8) and pos + size <= length)
-        require(name not in {b"moof", b"mfra"})
-        if name == b"mdat":
-            media = True
-        else:
-            if name == b"moov":
-                require(not movie_header)
-                movie_header = True
-            yield name.hex(), pos, pos + size
-        pos += size
-    require(movie_header and media)
-
-
 def snapshot(source, deadline):
     kind = KINDS.get(Path(source).suffix.lower())
     require(kind is not None)
-    movie_file = kind in {"MOV", "MP4"}
-    _, path = local_path(source, max_bytes=(1 << 30) if movie_file else MAX_FILE_BYTES)
-    require(KINDS.get(path.suffix.lower()) == kind)
-    before = path.stat()
-    size = before.st_size
-    result = {"format": kind, "coverage": COVERAGE[kind], "excluded": EXCLUDED, "source_bytes": size}
-    blocks = []
-    digest = hashlib.sha256()
-    total = 0
-    with path.open("rb") as stream:
-        if movie_file:
-            ranges = movie(stream, size)
-        else:
+    if kind in movies.FORMATS.values():
+        path, result, ranges, coverage = movies.snapshot(source, deadline, record=True)
+        blocks = [[label, start, base64.b64encode(raw).decode("ascii")] for label, start, raw in ranges]
+        total = coverage["header_bytes"]
+    else:
+        coverage = None
+        _, path = local_path(source)
+        require(KINDS.get(path.suffix.lower()) == kind)
+        before = path.stat()
+        with path.open("rb") as stream:
             data = stream.read(MAX_FILE_BYTES + 1)
-            require(len(data) == size)
-            digest.update(data)
-            parser = {"JPEG": jpeg, "GIF": gif, "TIFF": tiff, "MP3": mp3}.get(kind)
-            ranges = parser(data) if parser else chunks(data, kind)
+        require(len(data) == before.st_size)
+        result = dict(format=kind, source_bytes=len(data), source_sha256=hashlib.sha256(data).hexdigest())
+        parser = {"JPEG": jpeg, "GIF": gif, "TIFF": tiff, "MP3": mp3}.get(kind)
+        ranges = parser(data) if parser else chunks(data, kind)
+        blocks = []
+        total = 0
         for label, start, end in ranges:
             total += end - start
             if len(blocks) >= MAX_BLOCKS or total > MAX_RAW or monotonic() >= deadline:
                 raise BoundaryError("limit_exceeded", "The private record exceeds its budget.")
-            if movie_file:
-                stream.seek(start)
-                raw = stream.read(end - start)
-            else:
-                raw = data[start:end]
+            raw = data[start:end]
             require(0 < len(raw) == end - start)
             blocks.append([label, start, base64.b64encode(raw).decode("ascii")])
-        if movie_file:
-            stream.seek(0)
-            count = 0
-            for chunk in iter(lambda: stream.read(1 << 20), b""):
-                count += len(chunk)
-                if count > size or monotonic() >= deadline:
-                    raise BoundaryError("limit_exceeded", "Source changed or deadline reached.")
-                digest.update(chunk)
-            require(count == size)
+        if movies.stamp(before) != movies.stamp(path.stat()):
+            raise BoundaryError("conflict", "Source changed during verification.")
     if not blocks:
         raise BoundaryError("unsupported_field", "No records in the requested scope.")
-    after = path.stat()
-    if (before.st_ino, size, before.st_mtime_ns, before.st_ctime_ns) != (
-            after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-        raise BoundaryError("conflict", "Source changed during verification.")
-    result.update(source_sha256=digest.hexdigest(), block_count=len(blocks), raw_bytes=total)
+    result.update(coverage=COVERAGE[kind], excluded=EXCLUDED, block_count=len(blocks), raw_bytes=total)
     payload = json.dumps(dict(result, schema="metadata-blocks-v1", blocks=blocks),
                          sort_keys=True, separators=(",", ":")).encode("ascii")
     if len(payload) > MAX_RECORD:
         raise BoundaryError("limit_exceeded", "Oversized record.")
     result.update(record_sha256=hashlib.sha256(payload).hexdigest(), record_bytes=len(payload))
+    # Keep the v1 payload byte-compatible with records written before movie diagnostics.
+    if coverage is not None:
+        movies.check_time(deadline)
+        result["movie"] = coverage
     return path, result, payload
 
 

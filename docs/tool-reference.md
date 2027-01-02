@@ -58,7 +58,8 @@ Give the date example a JPEG with an EXIF capture timestamp. Call `tools/list` t
   `missing` on inspection. Access errors can return `permission_denied`.
 - MCP-01 returns stat facts above 64 MiB. It skips Git and content probes with
   `reason=limit_exceeded`. Named inspections also skip probes.
-  The file size limit for metadata reads is 64 MiB. Pandoc input has a 2 MiB limit. Requests
+  The usual metadata limit is 64 MiB. See [movie reads](#movie-reads) for the exception.
+  Pandoc input has a 2 MiB limit. Requests
   have a 60-second deadline. Native commands have a five-second deadline,
   a 1 MiB output limit, and a shared concurrency limit of two. Structured
   responses have a 128 KiB limit. A field allows up to 16 observations
@@ -123,10 +124,43 @@ Journal or WAL files prevent verification. No raw blocks appear in MCP results.
 | Unfragmented MOV and MP4 | Top-level boxes except mdat. Timed and in-band metadata are outside this scope |
 
 Allow up to 4,096 blocks, 12 MiB of raw data and 18 MiB of encoded record.
-Movie input for these two tools can reach 1 GiB. Other inputs use the
+MOV and MP4 input for these two tools can reach 4 GiB. Other inputs use the
 ordinary 64 MiB limit. A verified record proves the stated coverage only.
 Check visual content, audio, timestamps, external sidecars and cloud
 properties separately. A record cannot reconstruct the original.
+
+## Movie reads
+
+For MCP-70, call `capabilities` with no arguments. Check `movie_metadata`
+before you retry an earlier size failure. `field_source_bytes` is 8 GiB for
+`read_metadata`. `record_source_bytes` is 4 GiB for `preserve_metadata` and
+`verify_metadata_record`. Publication needs two source passes in one request.
+Both paths accept local, unfragmented MOV and MP4 only. Leave `allow_hydration`
+off. Other formats, editing, scans and `inspect_file` retain their limits.
+
+Select up to eight advertised fields. For example, request `width`, `height`,
+`duration`, `capture_date`, `date`, `camera_model`, `title` and `location`.
+`capture_date` retains the available offset. `date` is the container creation
+time. Keep both observations. Location and device identifiers report presence
+only. `movie.rotation_degrees` is separate from the encoded dimensions.
+
+The reader seeks past media to find the movie header in either order.
+It checks up to 4,096 boxes in the container, track and sample table layouts.
+It gives ExifTool at most 12 MiB of non-media boxes and an empty media box.
+It reads the entire source in chunks of at most 1 MiB for SHA-256. Compare
+`source_bytes` and `source_sha256` with the private record verification result.
+Old version 1 records retain their byte layout.
+
+Check each field for `missing`, `unsupported`, `conflicting` or `incomplete`.
+Check `movie.issues` for unknown boxes, timed tracks and other coverage gaps.
+`movie.timed_metadata` can be `detected`, `not_detected` or `unknown`.
+`movie.in_band` is always `not_scanned`. No header check proves that streams
+lack metadata. The parser does not check stream quality or sample integrity.
+Keep the original on any gap, mismatch, timeout or failed verification.
+The `reason` on a movie error distinguishes `field_source_limit`,
+`record_source_limit`, `header_limit`, `box_limit`, `deadline`,
+`truncated_box`, `fragmented_movie` and `source_changed`. Only a relevant
+capability change can justify a retry of a limit failure.
 
 ## Date evidence diagnostics
 
